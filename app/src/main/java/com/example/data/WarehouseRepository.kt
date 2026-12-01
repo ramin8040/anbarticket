@@ -15,6 +15,7 @@ import com.example.data.local.RowEntity
 import com.example.data.local.RowPathInfo
 import com.example.data.local.RowReportItem
 import com.example.data.local.RowSummary
+import com.example.data.local.ShelfSide
 import com.example.data.local.TicketDetailItem
 import com.example.data.local.TicketPhotoEntity
 import com.example.data.local.UserPreferences
@@ -91,29 +92,69 @@ class WarehouseRepository(
     fun observeCartonTickets(cartonId: Long): Flow<List<TicketPhotoEntity>> = dao.observeCartonTickets(cartonId)
 
     // --- Warehouses CRUD (Synced with Real Internal Storage Tree) ---
-    suspend fun addWarehouse(rawName: String): OperationResult<Long> {
+    suspend fun addWarehouse(
+        rawName: String,
+        hasRacks: Boolean = false,
+        defaultShelfLevels: Int = 4,
+        defaultBayCount: Int = 7,
+    ): OperationResult<Long> {
         val name = rawName.trim()
         if (name.isEmpty()) return OperationResult.Error("لطفاً نام انبار را وارد کنید.")
         if (dao.countWarehousesWithName(name) > 0) {
             return OperationResult.Error("انباری با این نام قبلاً ثبت شده است.")
         }
-        val id = dao.insertWarehouse(WarehouseEntity(name = name))
+        val normalizedLevels = defaultShelfLevels.coerceIn(2, 6)
+        val normalizedBays = defaultBayCount.coerceIn(1, 30)
+        val id = dao.insertWarehouse(
+            WarehouseEntity(
+                name = name,
+                hasRacks = hasRacks,
+                defaultShelfLevels = normalizedLevels,
+                defaultBayCount = normalizedBays,
+            ),
+        )
         folderManager.ensureWarehouseDirectory(name)
         return OperationResult.Success(id)
     }
 
     suspend fun renameWarehouse(id: Long, rawName: String): OperationResult<Unit> {
+        val existing = dao.getWarehouseByIdOnce(id)
+        return updateWarehouse(
+            id = id,
+            rawName = rawName,
+            hasRacks = existing?.hasRacks ?: false,
+            defaultShelfLevels = existing?.defaultShelfLevels ?: 4,
+            defaultBayCount = existing?.defaultBayCount ?: 7,
+        )
+    }
+
+    suspend fun updateWarehouse(
+        id: Long,
+        rawName: String,
+        hasRacks: Boolean,
+        defaultShelfLevels: Int,
+        defaultBayCount: Int = 7,
+    ): OperationResult<Unit> {
         val name = rawName.trim()
         if (name.isEmpty()) return OperationResult.Error("لطفاً نام انبار را وارد کنید.")
         if (dao.countWarehousesWithName(name, excludeId = id) > 0) {
             return OperationResult.Error("انباری با این نام قبلاً ثبت شده است.")
         }
         val oldWarehouse = dao.getWarehouseByIdOnce(id)
-        if (oldWarehouse != null && oldWarehouse.name != name) {
+        val nameChanged = oldWarehouse != null && oldWarehouse.name != name
+        if (nameChanged && oldWarehouse != null) {
             folderManager.renameWarehouseDirectory(oldWarehouse.name, name)
         }
-        dao.updateWarehouseName(id, name)
-        syncTicketPaths(dao.getTicketDetailsForWarehouse(id))
+        dao.updateWarehouse(
+            id = id,
+            name = name,
+            hasRacks = hasRacks,
+            defaultShelfLevels = defaultShelfLevels.coerceIn(2, 6),
+            defaultBayCount = defaultBayCount.coerceIn(1, 30),
+        )
+        if (nameChanged) {
+            syncTicketPaths(dao.getTicketDetailsForWarehouse(id))
+        }
         return OperationResult.Success(Unit)
     }
 
@@ -128,32 +169,113 @@ class WarehouseRepository(
     }
 
     // --- Rows CRUD (Synced with Real Internal Storage Tree) ---
-    suspend fun addRow(warehouseId: Long, rawName: String): OperationResult<Long> {
+    suspend fun addRow(
+        warehouseId: Long,
+        rawName: String,
+        levelCount: Int? = null,
+        bayCount: Int? = null,
+    ): OperationResult<Long> {
         val name = rawName.trim()
-        if (name.isEmpty()) return OperationResult.Error("لطفاً نام یا شماره ردیف را وارد کنید.")
+        if (name.isEmpty()) return OperationResult.Error("لطفاً نام یا شماره ردیف / قفسه را وارد کنید.")
         if (dao.countRowsWithName(warehouseId, name) > 0) {
-            return OperationResult.Error("ردیفی با این نام در این انبار قبلاً ثبت شده است.")
+            return OperationResult.Error("ردیف یا قفسه‌ای با این نام در این انبار قبلاً ثبت شده است.")
         }
-        val id = dao.insertRow(RowEntity(warehouseId = warehouseId, name = name))
-        dao.getWarehouseByIdOnce(warehouseId)?.let { wh ->
+        val warehouse = dao.getWarehouseByIdOnce(warehouseId)
+        val resolvedLevels = when {
+            levelCount != null -> if (levelCount <= 0) 0 else levelCount.coerceIn(2, 6)
+            warehouse?.hasRacks == true -> warehouse.defaultShelfLevels.coerceIn(2, 6)
+            else -> 0
+        }
+        val resolvedBays = if (resolvedLevels > 0) {
+            (bayCount ?: warehouse?.defaultBayCount ?: 7).coerceIn(1, 30)
+        } else {
+            0
+        }
+        val id = dao.insertRow(
+            RowEntity(
+                warehouseId = warehouseId,
+                name = name,
+                levelCount = resolvedLevels,
+                bayCount = resolvedBays,
+            ),
+        )
+        warehouse?.let { wh ->
             folderManager.ensureRowDirectory(wh.name, name)
         }
         return OperationResult.Success(id)
     }
 
     suspend fun renameRow(warehouseId: Long, rowId: Long, rawName: String): OperationResult<Unit> {
+        val oldInfo = dao.getRowPathInfoOnce(rowId)
+        return updateRow(
+            warehouseId = warehouseId,
+            rowId = rowId,
+            rawName = rawName,
+            levelCount = oldInfo?.levelCount ?: 0,
+            bayCount = oldInfo?.bayCount ?: 0,
+        )
+    }
+
+    suspend fun updateRow(
+        warehouseId: Long,
+        rowId: Long,
+        rawName: String,
+        levelCount: Int,
+        bayCount: Int = 7,
+    ): OperationResult<Unit> {
         val name = rawName.trim()
-        if (name.isEmpty()) return OperationResult.Error("لطفاً نام یا شماره ردیف را وارد کنید.")
+        if (name.isEmpty()) return OperationResult.Error("لطفاً نام یا شماره ردیف / قفسه را وارد کنید.")
         if (dao.countRowsWithName(warehouseId, name, excludeId = rowId) > 0) {
-            return OperationResult.Error("ردیفی با این نام در این انبار قبلاً ثبت شده است.")
+            return OperationResult.Error("ردیف یا قفسه‌ای با این نام در این انبار قبلاً ثبت شده است.")
         }
         val oldInfo = dao.getRowPathInfoOnce(rowId)
-        if (oldInfo != null && oldInfo.rowName != name) {
+        val nameChanged = oldInfo != null && oldInfo.rowName != name
+        if (nameChanged && oldInfo != null) {
             folderManager.renameRowDirectory(oldInfo.warehouseName, oldInfo.rowName, name)
         }
-        dao.updateRowName(rowId, name)
-        syncTicketPaths(dao.getTicketDetailsForRow(rowId))
+        val resolvedLevels = if (levelCount <= 0) 0 else levelCount.coerceIn(2, 6)
+        val resolvedBays = if (resolvedLevels > 0) bayCount.coerceIn(1, 30) else 0
+        dao.updateRow(rowId, name, resolvedLevels, resolvedBays)
+        if (nameChanged) {
+            syncTicketPaths(dao.getTicketDetailsForRow(rowId))
+        }
         return OperationResult.Success(Unit)
+    }
+
+    suspend fun moveRow(rowId: Long, targetWarehouseId: Long): OperationResult<RowPathInfo> {
+        val oldInfo = dao.getRowPathInfoOnce(rowId)
+            ?: return OperationResult.Error("ردیف مورد نظر یافت نشد.")
+        if (oldInfo.warehouseId == targetWarehouseId) {
+            return OperationResult.Error("این ردیف هم‌اکنون در همین انبار قرار دارد.")
+        }
+        val targetWarehouse = dao.getWarehouseByIdOnce(targetWarehouseId)
+            ?: return OperationResult.Error("انبار مقصد یافت نشد.")
+        if (dao.countRowsWithName(targetWarehouseId, oldInfo.rowName, excludeId = rowId) > 0) {
+            return OperationResult.Error("در انبار «${targetWarehouse.name}» ردیفی با نام «${oldInfo.rowName}» وجود دارد.")
+        }
+
+        val moved = folderManager.moveRowDirectory(
+            oldWarehouseName = oldInfo.warehouseName,
+            rowName = oldInfo.rowName,
+            newWarehouseName = targetWarehouse.name,
+        )
+        if (!moved) {
+            return OperationResult.Error("خطا در جابجایی پوشه فیزیکی ردیف در حافظه گوشی.")
+        }
+
+        dao.updateRowWarehouse(rowId, targetWarehouseId)
+        syncTicketPaths(dao.getTicketDetailsForRow(rowId))
+        return OperationResult.Success(
+            RowPathInfo(
+                warehouseId = targetWarehouse.id,
+                warehouseName = targetWarehouse.name,
+                rowId = rowId,
+                rowName = oldInfo.rowName,
+                warehouseHasRacks = targetWarehouse.hasRacks,
+                levelCount = oldInfo.levelCount,
+                bayCount = oldInfo.bayCount,
+            ),
+        )
     }
 
     suspend fun deleteRow(rowId: Long) {
@@ -172,11 +294,31 @@ class WarehouseRepository(
         rawName: String,
         cartonCount: Int,
         itemCount: Int,
+        shelfLevel: Int = 0,
+        shelfSide: String = "",
+        shelfPosition: Int = 0,
     ): OperationResult<Long> {
         val name = rawName.trim()
         if (name.isEmpty()) return OperationResult.Error("لطفاً نام یا شماره پالت را وارد کنید.")
         if (dao.countPalletsWithName(rowId, name) > 0) {
-            return OperationResult.Error("پالتی با این نام در این ردیف قبلاً ثبت شده است.")
+            return OperationResult.Error("پالتی با این نام در این ردیف/قفسه قبلاً ثبت شده است.")
+        }
+        val rowInfo = dao.getRowPathInfoOnce(rowId)
+        val normalizedLevel = if (rowInfo != null && rowInfo.levelCount > 0) {
+            shelfLevel.coerceIn(0, rowInfo.levelCount)
+        } else {
+            0
+        }
+        val normalizedSide = if (normalizedLevel > 0) {
+            ShelfSide.fromCode(shelfSide).code
+        } else {
+            ""
+        }
+        val maxBays = rowInfo?.bayCount?.coerceAtLeast(0) ?: 0
+        val normalizedPosition = if (normalizedLevel > 0 && maxBays > 0) {
+            shelfPosition.coerceIn(0, maxBays)
+        } else {
+            0
         }
         val id = dao.insertPallet(
             PalletEntity(
@@ -184,10 +326,13 @@ class WarehouseRepository(
                 name = name,
                 cartonCount = cartonCount.coerceAtLeast(0),
                 itemCount = itemCount.coerceAtLeast(0),
+                shelfLevel = normalizedLevel,
+                shelfSide = normalizedSide,
+                shelfPosition = normalizedPosition,
             ),
         )
-        dao.getRowPathInfoOnce(rowId)?.let { rowInfo ->
-            folderManager.ensurePalletDirectory(rowInfo.warehouseName, rowInfo.rowName, name)
+        rowInfo?.let {
+            folderManager.ensurePalletDirectory(it.warehouseName, it.rowName, name)
         }
         return OperationResult.Success(id)
     }
@@ -198,27 +343,149 @@ class WarehouseRepository(
         rawName: String,
         cartonCount: Int,
         itemCount: Int,
+        shelfLevel: Int? = null,
+        shelfSide: String? = null,
+        shelfPosition: Int? = null,
     ): OperationResult<Unit> {
         val name = rawName.trim()
         if (name.isEmpty()) return OperationResult.Error("لطفاً نام یا شماره پالت را وارد کنید.")
         if (dao.countPalletsWithName(rowId, name, excludeId = palletId) > 0) {
-            return OperationResult.Error("پالتی با این نام در این ردیف قبلاً ثبت شده است.")
+            return OperationResult.Error("پالتی با این نام در این ردیف/قفسه قبلاً ثبت شده است.")
         }
         val oldInfo = dao.getPalletPathInfoOnce(palletId)
         val nameChanged = oldInfo != null && oldInfo.palletName != name
         if (nameChanged && oldInfo != null) {
             folderManager.renamePalletDirectory(oldInfo.warehouseName, oldInfo.rowName, oldInfo.palletName, name)
         }
-        dao.updatePallet(
-            id = palletId,
-            name = name,
-            cartonCount = cartonCount.coerceAtLeast(0),
-            itemCount = itemCount.coerceAtLeast(0),
-        )
+        if (shelfLevel != null || shelfSide != null || shelfPosition != null) {
+            val maxLevels = oldInfo?.rowLevelCount ?: 0
+            val maxBays = oldInfo?.rowBayCount ?: 0
+            val finalLevel = if (maxLevels > 0) {
+                (shelfLevel ?: oldInfo?.shelfLevel ?: 0).coerceIn(0, maxLevels)
+            } else {
+                0
+            }
+            val finalSide = if (finalLevel > 0) {
+                ShelfSide.fromCode(shelfSide ?: oldInfo?.shelfSide).code
+            } else {
+                ""
+            }
+            val finalPosition = if (finalLevel > 0 && maxBays > 0) {
+                (shelfPosition ?: oldInfo?.shelfPosition ?: 0).coerceIn(0, maxBays)
+            } else {
+                0
+            }
+            dao.updatePalletWithShelf(
+                id = palletId,
+                name = name,
+                cartonCount = cartonCount.coerceAtLeast(0),
+                itemCount = itemCount.coerceAtLeast(0),
+                shelfLevel = finalLevel,
+                shelfSide = finalSide,
+                shelfPosition = finalPosition,
+            )
+        } else {
+            dao.updatePallet(
+                id = palletId,
+                name = name,
+                cartonCount = cartonCount.coerceAtLeast(0),
+                itemCount = itemCount.coerceAtLeast(0),
+            )
+        }
         if (nameChanged) {
             syncTicketPaths(dao.getTicketDetailsForPallet(palletId))
         }
         return OperationResult.Success(Unit)
+    }
+
+    suspend fun movePallet(
+        palletId: Long,
+        targetRowId: Long,
+        targetShelfLevel: Int? = null,
+        targetShelfSide: String? = null,
+        targetShelfPosition: Int? = null,
+    ): OperationResult<PalletPathInfo> {
+        val oldInfo = dao.getPalletPathInfoOnce(palletId)
+            ?: return OperationResult.Error("پالت مورد نظر یافت نشد.")
+        val targetRowInfo = dao.getRowPathInfoOnce(targetRowId)
+            ?: return OperationResult.Error("ردیف یا قفسه مقصد یافت نشد.")
+
+        val finalLevel = if (targetRowInfo.levelCount > 0) {
+            val requested = targetShelfLevel ?: oldInfo.shelfLevel
+            requested.coerceIn(0, targetRowInfo.levelCount)
+        } else {
+            0
+        }
+        val finalSide = if (finalLevel > 0) {
+            ShelfSide.fromCode(targetShelfSide ?: oldInfo.shelfSide).code
+        } else {
+            ""
+        }
+        val finalPosition = if (finalLevel > 0 && targetRowInfo.bayCount > 0) {
+            val requestedPos = targetShelfPosition ?: oldInfo.shelfPosition
+            requestedPos.coerceIn(0, targetRowInfo.bayCount)
+        } else {
+            0
+        }
+
+        if (oldInfo.rowId == targetRowId) {
+            if (finalLevel == oldInfo.shelfLevel &&
+                finalSide == oldInfo.shelfSide &&
+                finalPosition == oldInfo.shelfPosition
+            ) {
+                val msg = if (targetRowInfo.levelCount > 0) {
+                    "این پالت هم‌اکنون در همین طبقه، جایگاه و سمت قرار دارد."
+                } else {
+                    "این پالت هم‌اکنون در همین ردیف قرار دارد."
+                }
+                return OperationResult.Error(msg)
+            }
+            dao.updatePalletRowAndShelf(palletId, targetRowId, finalLevel, finalSide, finalPosition)
+            return OperationResult.Success(
+                oldInfo.copy(
+                    rowLevelCount = targetRowInfo.levelCount,
+                    rowBayCount = targetRowInfo.bayCount,
+                    shelfLevel = finalLevel,
+                    shelfSide = finalSide,
+                    shelfPosition = finalPosition,
+                ),
+            )
+        }
+
+        if (dao.countPalletsWithName(targetRowId, oldInfo.palletName, excludeId = palletId) > 0) {
+            return OperationResult.Error("در «${targetRowInfo.rowName}» پالتی با نام «${oldInfo.palletName}» وجود دارد.")
+        }
+
+        val moved = folderManager.movePalletDirectory(
+            oldWarehouseName = oldInfo.warehouseName,
+            oldRowName = oldInfo.rowName,
+            palletName = oldInfo.palletName,
+            newWarehouseName = targetRowInfo.warehouseName,
+            newRowName = targetRowInfo.rowName,
+        )
+        if (!moved) {
+            return OperationResult.Error("خطا در جابجایی پوشه فیزیکی پالت در حافظه گوشی.")
+        }
+
+        dao.updatePalletRowAndShelf(palletId, targetRowId, finalLevel, finalSide, finalPosition)
+        syncTicketPaths(dao.getTicketDetailsForPallet(palletId))
+        return OperationResult.Success(
+            PalletPathInfo(
+                warehouseId = targetRowInfo.warehouseId,
+                warehouseName = targetRowInfo.warehouseName,
+                rowId = targetRowInfo.rowId,
+                rowName = targetRowInfo.rowName,
+                palletId = palletId,
+                palletName = oldInfo.palletName,
+                cartonCount = oldInfo.cartonCount,
+                itemCount = oldInfo.itemCount,
+                rowLevelCount = targetRowInfo.levelCount,
+                rowBayCount = targetRowInfo.bayCount,
+                shelfLevel = finalLevel,
+                shelfSide = finalSide,
+                shelfPosition = finalPosition,
+            ),
+        )
     }
 
     suspend fun deletePallet(palletId: Long) {
@@ -510,6 +777,9 @@ class WarehouseRepository(
                 cartonCount = 0,
                 itemCount = info.itemCount,
                 jalaliDateTime = jalali,
+                shelfLevel = info.shelfLevel,
+                shelfSide = info.shelfSide,
+                shelfPosition = info.shelfPosition,
             )
         } else {
             val info = dao.getPalletPathInfoOnce(palletId) ?: return null
@@ -521,6 +791,9 @@ class WarehouseRepository(
                 cartonCount = info.cartonCount,
                 itemCount = info.itemCount,
                 jalaliDateTime = jalali,
+                shelfLevel = info.shelfLevel,
+                shelfSide = info.shelfSide,
+                shelfPosition = info.shelfPosition,
             )
         }
     }

@@ -84,6 +84,7 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.StatBadge
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.TopLevelTab
+import com.example.ui.icons.IconsaxVectors
 import com.example.util.PersianUtils
 import com.example.util.PersianUtils.toPersianNumber
 import kotlinx.coroutines.launch
@@ -299,12 +300,12 @@ fun ReportsScreen(
                 title = {
                     Column {
                         Text(
-                            text = "گزارش‌گیری شمارش",
+                            text = "📊 گزارش‌گیری شمارش",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "خلاصه آماری بر اساس بازه زمانی یا مکان انبار",
+                            text = "📈 خلاصه آماری بر اساس بازه زمانی یا مکان انبار",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -384,7 +385,7 @@ fun ReportsScreen(
                             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                             modifier = Modifier.testTag("report_mode_time"),
                         ) {
-                            Text("گزارش بازه زمانی", maxLines = 1)
+                            Text("📅 گزارش بازه زمانی", maxLines = 1)
                         }
                         SegmentedButton(
                             selected = reportMode == 1,
@@ -392,7 +393,7 @@ fun ReportsScreen(
                             shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                             modifier = Modifier.testTag("report_mode_location"),
                         ) {
-                            Text("گزارش بر اساس مکان", maxLines = 1)
+                            Text("📍 گزارش بر اساس مکان", maxLines = 1)
                         }
                     }
                 }
@@ -413,7 +414,7 @@ fun ReportsScreen(
                                     label = { Text(p.label) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Filled.CalendarMonth,
+                                            imageVector = IconsaxVectors.Calendar1,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -440,7 +441,7 @@ fun ReportsScreen(
                     // Daily Breakdown Title
                     item(key = "daily_breakdown_header") {
                         Text(
-                            text = "تفکیک روزانه ثبت پالت، کارتن و تیکت‌ها",
+                            text = "📆 تفکیک روزانه ثبت پالت، کارتن و تیکت‌ها",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -453,7 +454,7 @@ fun ReportsScreen(
                             EmptyStatePanel(
                                 title = "داده‌ای در این بازه زمانی ثبت نشده است",
                                 description = "بازه زمانی بزرگ‌تری (مانند ماهانه یا کل دوره) را انتخاب کنید یا پالت و تیکت جدید ثبت نمایید.",
-                                icon = Icons.Filled.Assessment,
+                                icon = IconsaxVectors.ChartSquare,
                             )
                         }
                     } else {
@@ -570,7 +571,7 @@ fun ReportsScreen(
 
                     item(key = "location_rows_header") {
                         Text(
-                            text = "خلاصه تفکیکی بر اساس ردیف انبار",
+                            text = "🗂️ خلاصه تفکیکی بر اساس ردیف انبار",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -583,7 +584,7 @@ fun ReportsScreen(
                             EmptyStatePanel(
                                 title = "ردیفی برای نمایش گزارش موجود نیست",
                                 description = "ابتدا در بخش «انبارها»، انبار و ردیف‌های مورد نظر را ایجاد کنید تا گزارش مکانی محاسبه شود.",
-                                icon = Icons.Filled.ViewColumn,
+                                icon = IconsaxVectors.RowVertical,
                             )
                         }
                     } else {
@@ -643,19 +644,19 @@ private fun ReportSummaryHeroCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ReportKpiBox(
-                    label = "کل پالت‌ها",
+                    label = "📦 کل پالت‌ها",
                     value = totalPallets.toPersianNumber(),
                     accentColor = Color(0xFFF59E0B),
                     modifier = Modifier.weight(1f),
                 )
                 ReportKpiBox(
-                    label = "کل کارتن‌ها",
+                    label = "🗃️ کل کارتن‌ها",
                     value = totalCartons.toPersianNumber(),
                     accentColor = Color(0xFF38BDF8),
                     modifier = Modifier.weight(1f),
                 )
                 ReportKpiBox(
-                    label = "مجموع اقلام",
+                    label = "🔢 مجموع اقلام",
                     value = totalItems.toPersianNumber(),
                     accentColor = Color(0xFF34D399),
                     modifier = Modifier.weight(1f),
@@ -663,7 +664,7 @@ private fun ReportSummaryHeroCard(
             }
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = Color(0x1FFFFFFF),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -679,13 +680,13 @@ private fun ReportSummaryHeroCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.PhotoLibrary,
+                            imageVector = IconsaxVectors.Gallery,
                             contentDescription = null,
                             tint = Color(0xFFF59E0B),
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "کل تیکت‌های ثبت‌شده: ${(palletTickets + cartonTickets).toPersianNumber()}",
+                            text = "📸 کل تیکت‌های ثبت‌شده: ${(palletTickets + cartonTickets).toPersianNumber()}",
                             style = MaterialTheme.typography.labelLarge,
                             color = Color.White,
                         )
@@ -765,20 +766,20 @@ private fun DailyReportCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.CalendarMonth,
+                        imageVector = IconsaxVectors.Calendar1,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = day.jalaliDate,
+                        text = "📅 ${day.jalaliDate}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 Text(
-                    text = "${day.totalTickets.toPersianNumber()} عکس تیکت",
+                    text = "📸 ${day.totalTickets.toPersianNumber()} عکس تیکت",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.secondary,
@@ -807,23 +808,23 @@ private fun DailyReportCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatBadge(
-                    label = "پالت",
+                    label = "📦 پالت",
                     value = day.palletCount,
-                    icon = Icons.Filled.Inventory,
+                    icon = IconsaxVectors.Box3D,
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "کارتن",
+                    label = "🗃️ کارتن",
                     value = day.cartonCount,
-                    icon = Icons.Filled.Inventory2,
+                    icon = IconsaxVectors.Box3D,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "قلم",
+                    label = "🔢 قلم",
                     value = day.itemCount,
-                    icon = Icons.Filled.Layers,
+                    icon = IconsaxVectors.Layer,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.weight(1f),
@@ -905,23 +906,23 @@ private fun LocationRowReportCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatBadge(
-                    label = "پالت",
+                    label = "📦 پالت",
                     value = rowItem.palletCount,
-                    icon = Icons.Filled.Inventory,
+                    icon = IconsaxVectors.Box3D,
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "کارتن",
+                    label = "🗃️ کارتن",
                     value = rowItem.totalCartons,
-                    icon = Icons.Filled.Inventory2,
+                    icon = IconsaxVectors.Box3D,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "اقلام",
+                    label = "🔢 اقلام",
                     value = rowItem.totalItems,
-                    icon = Icons.Filled.Layers,
+                    icon = IconsaxVectors.Layer,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.weight(1f),
@@ -941,7 +942,7 @@ private fun LocationRowReportCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "کل تیکت‌ها: ${rowItem.totalTicketCount.toPersianNumber()}",
+                    text = "📸 کل تیکت‌ها: ${rowItem.totalTicketCount.toPersianNumber()}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.secondary,

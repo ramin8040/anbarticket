@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.data.local.ShelfPositionFormatter
 import com.example.util.PersianUtils.toPersianNumber
 import kotlin.math.ceil
 import kotlin.math.max
@@ -81,6 +82,10 @@ private data class MapPalette(
     val dimLine: Color,
     val dimText: Color,
     val tapeLine: Color,
+    val rackSteel: Color,
+    val rackBeam: Color,
+    val rackBeamHighlight: Color,
+    val rackDeck: Color,
 )
 
 private fun mapPalette(isDark: Boolean): MapPalette = if (isDark) {
@@ -122,6 +127,10 @@ private fun mapPalette(isDark: Boolean): MapPalette = if (isDark) {
         dimLine = Color(0xFF64748B),
         dimText = Color(0xFF94A3B8),
         tapeLine = Color(0x66FFFFFF),
+        rackSteel = Color(0xFF3B82F6),
+        rackBeam = Color(0xFFF59E0B),
+        rackBeamHighlight = Color(0xFF38BDF8),
+        rackDeck = Color(0x2294A3B8),
     )
 } else {
     MapPalette(
@@ -162,6 +171,10 @@ private fun mapPalette(isDark: Boolean): MapPalette = if (isDark) {
         dimLine = Color(0xFF475569),
         dimText = Color(0xFF334155),
         tapeLine = Color(0x88FFFFFF),
+        rackSteel = Color(0xFF1D4ED8),
+        rackBeam = Color(0xFFD97706),
+        rackBeamHighlight = Color(0xFF0284C7),
+        rackDeck = Color(0x2464748B),
     )
 }
 
@@ -177,6 +190,7 @@ fun WarehouseMapCanvas(
     onTransformChange: (newZoom: Float, newPan: Offset) -> Unit,
     onSelect: (MapSelection?) -> Unit,
     modifier: Modifier = Modifier,
+    filterLevel: Int? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -191,8 +205,8 @@ fun WarehouseMapCanvas(
         }
     }
 
-    val layout = remember(hallData) {
-        WarehouseMapGeometry.computeHallLayout(hallData)
+    val layout = remember(hallData, filterLevel) {
+        WarehouseMapGeometry.computeHallLayout(hallData, filterLevel = filterLevel)
     }
 
     val isoRawBounds = remember(layout) {
@@ -281,6 +295,7 @@ fun WarehouseMapCanvas(
                     selection = selection,
                     showLabels = showLabels,
                     typeface = vazirTypeface,
+                    filterLevel = filterLevel,
                 )
             }
             MapViewMode.TOP_DOWN_2D -> {
@@ -300,6 +315,7 @@ fun WarehouseMapCanvas(
                     selection = selection,
                     showLabels = showLabels,
                     typeface = vazirTypeface,
+                    filterLevel = filterLevel,
                 )
             }
         }
@@ -342,13 +358,14 @@ private fun DrawScope.drawIsometricWarehouseHall(
     selection: MapSelection?,
     showLabels: Boolean,
     typeface: Typeface,
+    filterLevel: Int?,
 ) {
     fun iso(wx: Float, wy: Float, wz: Float = 0f): Offset =
         transform.rawToScreen(WarehouseMapGeometry.projectIsoRaw(wx, wy, wz))
 
     val w = layout.hallWidth
     val d = layout.hallDepth
-    val wallH = WarehouseMapGeometry.HALL_WALL_HEIGHT
+    val wallH = max(WarehouseMapGeometry.HALL_WALL_HEIGHT, layout.rackHeightZ + 0.35f)
     val slabThickness = 0.24f
 
     // 1. Raised 3D Concrete Hall Floor Slab (edges + top)
@@ -513,27 +530,206 @@ private fun DrawScope.drawIsometricWarehouseHall(
         }
     }
 
-    // 5. Draw 3D Pallets & Stacked Cartons in Painter's Order (Back-to-Front)
-    val backToFront = layout.palletRects.sortedBy { it.pallet.rowIndex + it.pallet.slotIndex }
+    // 5. Draw 3D Steel Racks & Pallets in Painter's Order (Back-to-Front, Bottom-to-Top)
     val selectedPalletId = (selection as? MapSelection.Pallet)?.pallet?.id
+    val palletsByRowId = layout.palletRects.groupBy { it.pallet.rowId }
+    val allOrderedPallets = mutableListOf<WarehouseMapGeometry.PalletWorldBounds>()
 
-    for (pb in backToFront) {
-        val isSelected = selectedPalletId == pb.pallet.id
-        drawIsoPallet3D(
-            pb = pb,
-            iso = ::iso,
-            palette = palette,
-            isSelected = isSelected,
-        )
+    for (rb in layout.rowRects) {
+        val rowPallets = palletsByRowId[rb.row.id].orEmpty()
+        if (rb.row.levelCount > 0) {
+            val levels = rb.row.levelCount
+            val effectiveBays = (if (rb.row.bayCount > 0) rb.row.bayCount else 7).coerceIn(1, 30)
+            val slotPitchY = WarehouseMapGeometry.PALLET_DEPTH + WarehouseMapGeometry.SLOT_GAP_Y
+            val levelH = WarehouseMapGeometry.RACK_LEVEL_HEIGHT
+            val rackTopZ = levels * levelH
+            val postXs = listOf(rb.xStart + 0.03f, rb.centerX, rb.xEnd - 0.03f)
+            val backY = rb.yStart + 0.03f
+            val frontY = rb.yEnd - 0.03f
+            val bayDividerYs = (1 until effectiveBays).map { b ->
+                (rb.yStart + b * slotPitchY - WarehouseMapGeometry.SLOT_GAP_Y * 0.5f).coerceIn(backY + 0.05f, frontY - 0.05f)
+            }
+
+            // 5a. Back vertical steel uprights (y = backY) + rear bay uprights along xStart & centerX
+            for (px in postXs) {
+                drawLine(
+                    color = palette.rackSteel.copy(alpha = 0.78f),
+                    start = iso(px, backY, 0f),
+                    end = iso(px, backY, rackTopZ),
+                    strokeWidth = 2.6f,
+                    cap = StrokeCap.Round,
+                )
+            }
+            for (by in bayDividerYs) {
+                for (px in listOf(rb.xStart + 0.03f, rb.centerX)) {
+                    drawLine(
+                        color = palette.rackSteel.copy(alpha = 0.42f),
+                        start = iso(px, by, 0f),
+                        end = iso(px, by, rackTopZ),
+                        strokeWidth = 1.5f,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            // Back horizontal amber beams
+            for (lvl in 1..levels) {
+                val beamZ = if (lvl == 1) 0.04f else (lvl - 1) * levelH
+                val isFilteredLevel = filterLevel == lvl
+                drawLine(
+                    color = if (isFilteredLevel) palette.rackBeamHighlight else palette.rackBeam.copy(alpha = 0.72f),
+                    start = iso(rb.xStart + 0.03f, backY, beamZ),
+                    end = iso(rb.xEnd - 0.03f, backY, beamZ),
+                    strokeWidth = if (isFilteredLevel) 3.4f else 2.2f,
+                )
+            }
+            // Top back rail
+            drawLine(
+                color = palette.rackSteel.copy(alpha = 0.75f),
+                start = iso(rb.xStart + 0.03f, backY, rackTopZ),
+                end = iso(rb.xEnd - 0.03f, backY, rackTopZ),
+                strokeWidth = 2.2f,
+            )
+
+            // 5b. Level-by-level shelf decks & pallets (bottom -> top)
+            val palletsByLevel = rowPallets.groupBy { p ->
+                if (p.pallet.shelfLevel in 1..levels) p.pallet.shelfLevel else 1
+            }
+            for (lvl in 1..levels) {
+                val deckZ = (lvl - 1) * levelH
+                val isHighlightedFloor = filterLevel == lvl
+                if (lvl >= 2 || isHighlightedFloor) {
+                    drawQuad(
+                        pts = listOf(
+                            iso(rb.xStart + 0.03f, backY, deckZ),
+                            iso(rb.xEnd - 0.03f, backY, deckZ),
+                            iso(rb.xEnd - 0.03f, frontY, deckZ),
+                            iso(rb.xStart + 0.03f, frontY, deckZ),
+                        ),
+                        fill = if (isHighlightedFloor) {
+                            palette.rackBeamHighlight.copy(alpha = 0.22f)
+                        } else {
+                            palette.rackDeck
+                        },
+                        stroke = if (isHighlightedFloor) palette.rackBeamHighlight else palette.rackBeam.copy(alpha = 0.5f),
+                        strokeWidth = if (isHighlightedFloor) 1.8f else 1.0f,
+                    )
+                    // Center Left/Right divider beam on each shelf deck
+                    drawLine(
+                        color = palette.rackSteel.copy(alpha = 0.45f),
+                        start = iso(rb.centerX, backY, deckZ),
+                        end = iso(rb.centerX, frontY, deckZ),
+                        strokeWidth = 1.4f,
+                    )
+                    // Bay division ribs across each shelf deck
+                    for (by in bayDividerYs) {
+                        drawLine(
+                            color = palette.rackSteel.copy(alpha = 0.32f),
+                            start = iso(rb.xStart + 0.03f, by, deckZ),
+                            end = iso(rb.xEnd - 0.03f, by, deckZ),
+                            strokeWidth = 1.0f,
+                        )
+                    }
+                }
+
+                val levelPallets = palletsByLevel[lvl].orEmpty()
+                    .sortedWith(compareBy<WarehouseMapGeometry.PalletWorldBounds> { it.yStart }.thenBy { it.xStart })
+                for (pb in levelPallets) {
+                    allOrderedPallets.add(pb)
+                    drawIsoPallet3D(
+                        pb = pb,
+                        iso = ::iso,
+                        palette = palette,
+                        isSelected = selectedPalletId == pb.pallet.id,
+                    )
+                }
+            }
+
+            // 5c. Front & visible right-face bay steel uprights + amber horizontal beams + side cross-bracing
+            for (by in bayDividerYs) {
+                drawLine(
+                    color = palette.rackSteel.copy(alpha = 0.78f),
+                    start = iso(rb.xEnd - 0.03f, by, 0f),
+                    end = iso(rb.xEnd - 0.03f, by, rackTopZ),
+                    strokeWidth = 2.0f,
+                    cap = StrokeCap.Round,
+                )
+            }
+            for (px in postXs) {
+                drawLine(
+                    color = palette.rackSteel,
+                    start = iso(px, frontY, 0f),
+                    end = iso(px, frontY, rackTopZ),
+                    strokeWidth = 3.0f,
+                    cap = StrokeCap.Round,
+                )
+            }
+            for (lvl in 1..levels) {
+                val beamZ = if (lvl == 1) 0.05f else (lvl - 1) * levelH
+                val isFilteredLevel = filterLevel == lvl
+                val beamColor = if (isFilteredLevel) palette.rackBeamHighlight else palette.rackBeam
+                val beamStroke = if (isFilteredLevel) 3.8f else 2.6f
+                // Front horizontal beam (y = frontY)
+                drawLine(
+                    color = beamColor,
+                    start = iso(rb.xStart + 0.03f, frontY, beamZ),
+                    end = iso(rb.xEnd - 0.03f, frontY, beamZ),
+                    strokeWidth = beamStroke,
+                    cap = StrokeCap.Round,
+                )
+                // Side depth beam along visible right face (x = rb.xEnd)
+                drawLine(
+                    color = beamColor.copy(alpha = 0.85f),
+                    start = iso(rb.xEnd - 0.03f, backY, beamZ),
+                    end = iso(rb.xEnd - 0.03f, frontY, beamZ),
+                    strokeWidth = 2.0f,
+                )
+                // Diagonal industrial steel bracing on right end frame
+                val nextZ = lvl * levelH
+                drawLine(
+                    color = palette.rackSteel.copy(alpha = 0.45f),
+                    start = iso(rb.xEnd - 0.03f, backY, (lvl - 1) * levelH),
+                    end = iso(rb.xEnd - 0.03f, frontY, nextZ),
+                    strokeWidth = 1.2f,
+                )
+            }
+            // Top front & side steel tie rails
+            drawLine(
+                color = palette.rackSteel,
+                start = iso(rb.xStart + 0.03f, frontY, rackTopZ),
+                end = iso(rb.xEnd - 0.03f, frontY, rackTopZ),
+                strokeWidth = 2.4f,
+            )
+            drawLine(
+                color = palette.rackSteel,
+                start = iso(rb.xEnd - 0.03f, backY, rackTopZ),
+                end = iso(rb.xEnd - 0.03f, frontY, rackTopZ),
+                strokeWidth = 2.0f,
+            )
+        } else {
+            val ordered = rowPallets.sortedBy { it.yStart }
+            for (pb in ordered) {
+                allOrderedPallets.add(pb)
+                drawIsoPallet3D(
+                    pb = pb,
+                    iso = ::iso,
+                    palette = palette,
+                    isSelected = selectedPalletId == pb.pallet.id,
+                )
+            }
+        }
     }
 
     // 6. Crisp Persian Labels (Drawn on top of 3D geometry for total legibility)
     val fontScale = (transform.scale / 58f).coerceIn(0.75f, 1.35f)
     if (showLabels) {
         // Warehouse Hall Banner Plaque on back wall
-        val hallTitlePos = iso(w * 0.5f, 0f, wallH * 0.62f)
+        val hallTitlePos = iso(w * 0.5f, 0f, wallH * 0.68f)
         drawCanvasPillText(
-            text = "سوله: ${hallData.warehouseName}",
+            text = if (hallData.hasRacks) {
+                "سوله قفسه‌بندی: ${hallData.warehouseName}"
+            } else {
+                "سوله: ${hallData.warehouseName}"
+            },
             center = hallTitlePos,
             bgColor = palette.rowTagBg.copy(alpha = 0.92f),
             textColor = palette.rowTagText,
@@ -554,12 +750,18 @@ private fun DrawScope.drawIsometricWarehouseHall(
             borderColor = palette.dockAccent,
         )
 
-        // Row labels at front of each bay
+        // Row / Rack labels at front of each bay
         for (rb in layout.rowRects) {
             val tagPos = iso(rb.centerX, rb.yEnd + 0.36f, 0.02f)
             val isRowSelected = selectedRowId == rb.row.id
+            val rowTitle = if (rb.row.levelCount > 0) {
+                val bays = (if (rb.row.bayCount > 0) rb.row.bayCount else 7).coerceIn(1, 30)
+                "${rb.row.name.take(10)} (${rb.row.levelCount.toPersianNumber()}×${bays.toPersianNumber()})"
+            } else {
+                rb.row.name.take(14)
+            }
             drawCanvasPillText(
-                text = rb.row.name.take(14),
+                text = rowTitle,
                 center = tagPos,
                 bgColor = if (isRowSelected) palette.dockAccent else palette.rowTagBg,
                 textColor = if (isRowSelected) Color.White else palette.rowTagText,
@@ -569,22 +771,29 @@ private fun DrawScope.drawIsometricWarehouseHall(
         }
 
         // Pallet labels floating neatly above each pallet top
-        for (pb in backToFront) {
+        for (pb in allOrderedPallets) {
             val isSelected = selectedPalletId == pb.pallet.id
             if (isSelected || transform.scale >= 28f) {
-                val topCenter = iso(pb.centerX, pb.centerY, pb.totalHeightZ + 0.14f)
+                val topCenter = iso(pb.centerX, pb.centerY, pb.zTop + 0.14f)
                 val shortLabel = pb.pallet.name.take(10)
-                val label = if (pb.pallet.effectiveCartonCount > 0 && transform.scale >= 44f) {
-                    "$shortLabel (${pb.pallet.effectiveCartonCount.toPersianNumber()})"
-                } else {
-                    shortLabel
+                val shelfCompact = ShelfPositionFormatter.formatCompact(
+                    pb.pallet.shelfLevel,
+                    pb.pallet.shelfSide,
+                    pb.pallet.shelfPosition,
+                )
+                val label = when {
+                    shelfCompact.isNotEmpty() && (isSelected || transform.scale >= 44f) ->
+                        "$shortLabel • $shelfCompact"
+                    pb.pallet.effectiveCartonCount > 0 && transform.scale >= 44f ->
+                        "$shortLabel (${pb.pallet.effectiveCartonCount.toPersianNumber()})"
+                    else -> shortLabel
                 }
                 drawCanvasPillText(
                     text = label,
                     center = topCenter,
                     bgColor = if (isSelected) palette.selectionGlow else palette.labelBg,
                     textColor = if (isSelected) Color.White else palette.labelText,
-                    textSizePx = (if (isSelected) 11f else 9.5f) * density * fontScale,
+                    textSizePx = (if (isSelected) 11f else 9.2f) * density * fontScale,
                     typeface = typeface,
                     borderColor = if (isSelected) Color.White else null,
                 )
@@ -603,22 +812,23 @@ private fun DrawScope.drawIsoPallet3D(
     val x2 = pb.xEnd
     val y1 = pb.yStart
     val y2 = pb.yEnd
+    val z0 = pb.zBase
     val baseH = WarehouseMapGeometry.PALLET_BASE_HEIGHT
 
-    // 1. Soft floor shadow slightly offset forward-right
+    // 1. Soft floor/deck shadow slightly offset forward-right
     drawQuad(
         pts = listOf(
-            iso(x1 + 0.07f, y1 + 0.07f, 0.015f),
-            iso(x2 + 0.09f, y1 + 0.07f, 0.015f),
-            iso(x2 + 0.09f, y2 + 0.09f, 0.015f),
-            iso(x1 + 0.07f, y2 + 0.09f, 0.015f),
+            iso(x1 + 0.06f, y1 + 0.06f, z0 + 0.015f),
+            iso(x2 + 0.08f, y1 + 0.06f, z0 + 0.015f),
+            iso(x2 + 0.08f, y2 + 0.08f, z0 + 0.015f),
+            iso(x1 + 0.06f, y2 + 0.08f, z0 + 0.015f),
         ),
-        fill = Color(0x33000000),
+        fill = Color(if (z0 < 0.05f) 0x33000000 else 0x22000000),
     )
 
-    // 2. Wooden Pallet Base Prism (0 -> baseH)
+    // 2. Wooden Pallet Base Prism (z0 -> z0 + baseH)
     drawIsoPrism(
-        x1 = x1, x2 = x2, y1 = y1, y2 = y2, z1 = 0f, z2 = baseH,
+        x1 = x1, x2 = x2, y1 = y1, y2 = y2, z1 = z0, z2 = z0 + baseH,
         iso = iso,
         topColor = palette.woodTop,
         leftFrontColor = palette.woodLeft,
@@ -632,19 +842,19 @@ private fun DrawScope.drawIsoPallet3D(
     val wSpan = x2 - x1
     drawQuad(
         pts = listOf(
-            iso(x1 + wSpan * 0.16f, slotY, 0.01f),
-            iso(x1 + wSpan * 0.40f, slotY, 0.01f),
-            iso(x1 + wSpan * 0.40f, slotY, baseH * 0.65f),
-            iso(x1 + wSpan * 0.16f, slotY, baseH * 0.65f),
+            iso(x1 + wSpan * 0.16f, slotY, z0 + 0.01f),
+            iso(x1 + wSpan * 0.40f, slotY, z0 + 0.01f),
+            iso(x1 + wSpan * 0.40f, slotY, z0 + baseH * 0.65f),
+            iso(x1 + wSpan * 0.16f, slotY, z0 + baseH * 0.65f),
         ),
         fill = palette.woodSlot,
     )
     drawQuad(
         pts = listOf(
-            iso(x1 + wSpan * 0.60f, slotY, 0.01f),
-            iso(x1 + wSpan * 0.84f, slotY, 0.01f),
-            iso(x1 + wSpan * 0.84f, slotY, baseH * 0.65f),
-            iso(x1 + wSpan * 0.60f, slotY, baseH * 0.65f),
+            iso(x1 + wSpan * 0.60f, slotY, z0 + 0.01f),
+            iso(x1 + wSpan * 0.84f, slotY, z0 + 0.01f),
+            iso(x1 + wSpan * 0.84f, slotY, z0 + baseH * 0.65f),
+            iso(x1 + wSpan * 0.60f, slotY, z0 + baseH * 0.65f),
         ),
         fill = palette.woodSlot,
     )
@@ -660,7 +870,7 @@ private fun DrawScope.drawIsoPallet3D(
         val inset = 0.065f
         val tierH = WarehouseMapGeometry.TIER_HEIGHT
         for (t in 0 until tiers) {
-            val zBottom = baseH + t * tierH
+            val zBottom = z0 + baseH + t * tierH
             val zTop = zBottom + tierH - 0.018f
             drawIsoPrism(
                 x1 = x1 + inset,
@@ -679,7 +889,7 @@ private fun DrawScope.drawIsoPallet3D(
         }
 
         // Packaging seam / tape stripe across top face of topmost tier
-        val finalTopZ = baseH + tiers * tierH - 0.018f
+        val finalTopZ = z0 + baseH + tiers * tierH - 0.018f
         val midY = (y1 + y2) * 0.5f
         drawLine(
             color = palette.tapeLine,
@@ -704,8 +914,8 @@ private fun DrawScope.drawIsoPallet3D(
             val sy = y1 + (y2 - y1) * s / (slatCount + 1)
             drawLine(
                 color = palette.woodSlot.copy(alpha = 0.45f),
-                start = iso(x1 + 0.03f, sy, baseH),
-                end = iso(x2 - 0.03f, sy, baseH),
+                start = iso(x1 + 0.03f, sy, z0 + baseH),
+                end = iso(x2 - 0.03f, sy, z0 + baseH),
                 strokeWidth = 1.2f,
             )
         }
@@ -713,7 +923,7 @@ private fun DrawScope.drawIsoPallet3D(
 
     // 4. Selection Highlight Outline Prism
     if (isSelected) {
-        val zTop = pb.totalHeightZ
+        val zTop = pb.zTop
         val topOutline = Path().apply {
             val p0 = iso(x1 - 0.03f, y1 - 0.03f, zTop + 0.02f)
             val p1 = iso(x2 + 0.03f, y1 - 0.03f, zTop + 0.02f)
@@ -731,9 +941,9 @@ private fun DrawScope.drawIsoPallet3D(
             style = Stroke(width = 3.2f, join = StrokeJoin.Round),
         )
         val baseOutline = Path().apply {
-            val p0 = iso(x1 - 0.04f, y2 + 0.04f, 0.01f)
-            val p1 = iso(x2 + 0.04f, y2 + 0.04f, 0.01f)
-            val p2 = iso(x2 + 0.04f, y1 - 0.04f, 0.01f)
+            val p0 = iso(x1 - 0.04f, y2 + 0.04f, z0 + 0.01f)
+            val p1 = iso(x2 + 0.04f, y2 + 0.04f, z0 + 0.01f)
+            val p2 = iso(x2 + 0.04f, y1 - 0.04f, z0 + 0.01f)
             moveTo(p0.x, p0.y)
             lineTo(p1.x, p1.y)
             lineTo(p2.x, p2.y)
@@ -795,6 +1005,7 @@ private fun DrawScope.drawTopDownWarehousePlan(
     selection: MapSelection?,
     showLabels: Boolean,
     typeface: Typeface,
+    filterLevel: Int?,
 ) {
     fun pt(wx: Float, wy: Float): Offset = transform.rawToScreen(Offset(wx, wy))
     fun sz(w: Float, h: Float): Size = Size(w * transform.scale, h * transform.scale)
@@ -913,12 +1124,44 @@ private fun DrawScope.drawTopDownWarehousePlan(
             cornerRadius = CornerRadius(6f, 6f),
         )
         drawRoundRect(
-            color = if (isRowHighlighted) palette.dockAccent else palette.rowBayBorder,
+            color = if (isRowHighlighted) palette.dockAccent else if (rb.row.levelCount > 0) palette.rackSteel.copy(alpha = 0.7f) else palette.rowBayBorder,
             topLeft = tl,
             size = baySize,
             cornerRadius = CornerRadius(6f, 6f),
-            style = Stroke(width = if (isRowHighlighted) 2.5f else 1.4f),
+            style = Stroke(width = if (isRowHighlighted) 2.5f else if (rb.row.levelCount > 0) 2.0f else 1.4f),
         )
+
+        // Multi-level rack center spine (Left | Right divider) + bay dividers + steel uprights
+        if (rb.row.levelCount > 0) {
+            val effectiveBays = (if (rb.row.bayCount > 0) rb.row.bayCount else 7).coerceIn(1, 30)
+            val slotPitchY = WarehouseMapGeometry.PALLET_DEPTH + WarehouseMapGeometry.SLOT_GAP_Y
+            drawLine(
+                color = palette.rackSteel.copy(alpha = 0.65f),
+                start = pt(rb.centerX, rb.yStart),
+                end = pt(rb.centerX, rb.yEnd),
+                strokeWidth = 2.0f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+            )
+            val postR = (0.06f * transform.scale).coerceIn(2.2f, 5.5f)
+            val postYs = mutableListOf(rb.yStart)
+            for (b in 1 until effectiveBays) {
+                val by = (rb.yStart + b * slotPitchY - WarehouseMapGeometry.SLOT_GAP_Y * 0.5f)
+                    .coerceIn(rb.yStart + 0.05f, rb.yEnd - 0.05f)
+                postYs.add(by)
+                drawLine(
+                    color = palette.rackSteel.copy(alpha = 0.42f),
+                    start = pt(rb.xStart, by),
+                    end = pt(rb.xEnd, by),
+                    strokeWidth = 1.2f,
+                )
+            }
+            postYs.add(rb.yEnd)
+            for (py in postYs) {
+                drawCircle(color = palette.rackSteel, radius = postR, center = pt(rb.xStart, py))
+                drawCircle(color = palette.rackSteel, radius = postR, center = pt(rb.centerX, py))
+                drawCircle(color = palette.rackSteel, radius = postR, center = pt(rb.xEnd, py))
+            }
+        }
 
         // Forklift aisle dashed centerline
         if (idx < layout.rowRects.lastIndex) {
@@ -933,8 +1176,9 @@ private fun DrawScope.drawTopDownWarehousePlan(
         }
     }
 
-    // 5. Top-Down Detailed Pallet Footprints
-    for (pb in layout.palletRects) {
+    // 5. Top-Down Detailed Pallet Footprints (lower levels first so higher levels render on top)
+    val sortedTopDownPallets = layout.palletRects.sortedBy { it.zBase }
+    for (pb in sortedTopDownPallets) {
         val isSelected = selectedPalletId == pb.pallet.id
         val pTopLeft = pt(pb.xStart, pb.yStart)
         val pW = (pb.xEnd - pb.xStart) * transform.scale
@@ -1037,7 +1281,9 @@ private fun DrawScope.drawTopDownWarehousePlan(
     val fontScale = (transform.scale / 64f).coerceIn(0.75f, 1.35f)
     if (showLabels) {
         // Blueprint header dimension summary
-        val topHeader = "${hallData.warehouseName}  •  ${hallData.rows.size.toPersianNumber()} ردیف  •  ${hallData.totalPallets.toPersianNumber()} پالت"
+        val rowUnit = if (hallData.hasRacks) "قفسه" else "ردیف"
+        val floorSuffix = filterLevel?.let { "  •  طبقه ${it.toPersianNumber()}" }.orEmpty()
+        val topHeader = "${hallData.warehouseName}  •  ${hallData.rows.size.toPersianNumber()} $rowUnit  •  ${layout.palletRects.size.toPersianNumber()} پالت$floorSuffix"
         drawCanvasPillText(
             text = topHeader,
             center = pt(w * 0.5f, -dimOffset),
@@ -1059,36 +1305,79 @@ private fun DrawScope.drawTopDownWarehousePlan(
             borderColor = palette.dockAccent,
         )
 
-        // Row labels at top and front of each row bay
+        // Row / Rack labels at top + Left/Right indicators + bay numbers for racked bays
+        val slotPitchY = WarehouseMapGeometry.PALLET_DEPTH + WarehouseMapGeometry.SLOT_GAP_Y
         for (rb in layout.rowRects) {
             val isRowSelected = selectedRowId == rb.row.id
+            val effectiveBays = (if (rb.row.bayCount > 0) rb.row.bayCount else 7).coerceIn(1, 30)
+            val headerName = if (rb.row.levelCount > 0) {
+                "${rb.row.name.take(10)} (${rb.row.levelCount.toPersianNumber()}×${effectiveBays.toPersianNumber()})"
+            } else {
+                rb.row.name.take(14)
+            }
             drawCanvasPillText(
-                text = rb.row.name.take(14),
+                text = headerName,
                 center = pt(rb.centerX, rb.yStart - 0.36f),
                 bgColor = if (isRowSelected) palette.dockAccent else palette.rowTagBg,
                 textColor = if (isRowSelected) Color.White else palette.rowTagText,
                 textSizePx = 10.2f * density * fontScale,
                 typeface = typeface,
             )
+            if (rb.row.levelCount > 0 && transform.scale >= 28f) {
+                val quarterW = (rb.xEnd - rb.xStart) * 0.25f
+                drawCanvasPillText(
+                    text = "چپ",
+                    center = pt(rb.xStart + quarterW, rb.yEnd + 0.22f),
+                    bgColor = palette.rackSteel.copy(alpha = 0.85f),
+                    textColor = Color.White,
+                    textSizePx = 8.2f * density * fontScale,
+                    typeface = typeface,
+                )
+                drawCanvasPillText(
+                    text = "راست",
+                    center = pt(rb.xEnd - quarterW, rb.yEnd + 0.22f),
+                    bgColor = palette.rackBeam.copy(alpha = 0.9f),
+                    textColor = Color.White,
+                    textSizePx = 8.2f * density * fontScale,
+                    typeface = typeface,
+                )
+                if (transform.scale >= 32f) {
+                    for (b in 0 until effectiveBays) {
+                        val bayCenterY = rb.yStart + b * slotPitchY + WarehouseMapGeometry.PALLET_DEPTH * 0.5f
+                        drawCanvasPillText(
+                            text = "ج${(b + 1).toPersianNumber()}",
+                            center = pt(rb.centerX, bayCenterY),
+                            bgColor = palette.rackSteel.copy(alpha = 0.82f),
+                            textColor = Color(0xFFFDE68A),
+                            textSizePx = 7.4f * density * fontScale,
+                            typeface = typeface,
+                        )
+                    }
+                }
+            }
         }
 
         // Pallet labels inside/centered on each pallet
-        for (pb in layout.palletRects) {
+        for (pb in sortedTopDownPallets) {
             val isSelected = selectedPalletId == pb.pallet.id
             if (isSelected || transform.scale >= 34f) {
                 val center = pt(pb.centerX, pb.centerY)
                 val shortName = pb.pallet.name.take(9)
-                val label = if (pb.pallet.effectiveCartonCount > 0 && transform.scale >= 52f) {
-                    "$shortName • ${pb.pallet.effectiveCartonCount.toPersianNumber()}ک"
-                } else {
-                    shortName
+                val label = when {
+                    pb.pallet.shelfLevel > 0 && pb.pallet.shelfPosition > 0 ->
+                        "$shortName • ط${pb.pallet.shelfLevel.toPersianNumber()}-ج${pb.pallet.shelfPosition.toPersianNumber()}"
+                    pb.pallet.shelfLevel > 0 ->
+                        "$shortName • ط${pb.pallet.shelfLevel.toPersianNumber()}"
+                    pb.pallet.effectiveCartonCount > 0 && transform.scale >= 52f ->
+                        "$shortName • ${pb.pallet.effectiveCartonCount.toPersianNumber()}ک"
+                    else -> shortName
                 }
                 drawCanvasPillText(
                     text = label,
                     center = center,
                     bgColor = if (isSelected) palette.selectionGlow else palette.labelBg,
                     textColor = if (isSelected) Color.White else palette.labelText,
-                    textSizePx = (if (isSelected) 10.5f else 9.2f) * density * fontScale,
+                    textSizePx = (if (isSelected) 10.5f else 9.0f) * density * fontScale,
                     typeface = typeface,
                     borderColor = if (isSelected) Color.White else null,
                 )

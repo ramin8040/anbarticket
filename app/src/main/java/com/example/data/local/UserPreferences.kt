@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -41,6 +42,13 @@ data class CloudBackupPreferences(
     val lastBackupUploadedCount: Int = 0,
 )
 
+data class AppUpdatePreferences(
+    val repoSlug: String = "",
+    val autoCheckOnLaunch: Boolean = true,
+    val dismissedTag: String = "",
+    val lastCheckedAtMillis: Long = 0L,
+)
+
 class UserPreferences(private val context: Context) {
 
     private object Keys {
@@ -53,6 +61,10 @@ class UserPreferences(private val context: Context) {
         val LAST_BACKUP_STATUS = stringPreferencesKey("cloud_last_backup_status")
         val LAST_BACKUP_MESSAGE = stringPreferencesKey("cloud_last_backup_message")
         val LAST_BACKUP_UPLOADED_COUNT = intPreferencesKey("cloud_last_backup_uploaded_count")
+        val GITHUB_REPO_SLUG = stringPreferencesKey("github_update_repo_slug")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("github_auto_check_updates")
+        val DISMISSED_UPDATE_TAG = stringPreferencesKey("github_dismissed_update_tag")
+        val LAST_UPDATE_CHECK_MILLIS = longPreferencesKey("github_last_update_check_millis")
     }
 
     val isDarkTheme: Flow<Boolean> = context.anbarPreferencesDataStore.data.map { prefs ->
@@ -74,6 +86,17 @@ class UserPreferences(private val context: Context) {
             lastBackupStatus = status,
             lastBackupMessage = prefs[Keys.LAST_BACKUP_MESSAGE].orEmpty(),
             lastBackupUploadedCount = prefs[Keys.LAST_BACKUP_UPLOADED_COUNT] ?: 0,
+        )
+    }
+
+    val appUpdatePreferences: Flow<AppUpdatePreferences> = context.anbarPreferencesDataStore.data.map { prefs ->
+        val savedSlug = prefs[Keys.GITHUB_REPO_SLUG].orEmpty().trim()
+        val effectiveSlug = savedSlug.ifEmpty { BuildConfig.GITHUB_UPDATE_REPO.trim() }
+        AppUpdatePreferences(
+            repoSlug = effectiveSlug,
+            autoCheckOnLaunch = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            dismissedTag = prefs[Keys.DISMISSED_UPDATE_TAG].orEmpty(),
+            lastCheckedAtMillis = prefs[Keys.LAST_UPDATE_CHECK_MILLIS] ?: 0L,
         )
     }
 
@@ -120,6 +143,34 @@ class UserPreferences(private val context: Context) {
             }
             prefs[Keys.LAST_BACKUP_MESSAGE] = message
             prefs[Keys.LAST_BACKUP_UPLOADED_COUNT] = uploadedCount
+        }
+    }
+
+    suspend fun setGitHubRepoSlug(slug: String) {
+        context.anbarPreferencesDataStore.edit { prefs ->
+            val previous = prefs[Keys.GITHUB_REPO_SLUG].orEmpty()
+            prefs[Keys.GITHUB_REPO_SLUG] = slug.trim()
+            if (previous != slug.trim()) {
+                prefs.remove(Keys.DISMISSED_UPDATE_TAG)
+            }
+        }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.anbarPreferencesDataStore.edit { prefs ->
+            prefs[Keys.AUTO_CHECK_UPDATES] = enabled
+        }
+    }
+
+    suspend fun setDismissedUpdateTag(tagName: String) {
+        context.anbarPreferencesDataStore.edit { prefs ->
+            prefs[Keys.DISMISSED_UPDATE_TAG] = tagName
+        }
+    }
+
+    suspend fun recordUpdateCheckTime(timestampMillis: Long) {
+        context.anbarPreferencesDataStore.edit { prefs ->
+            prefs[Keys.LAST_UPDATE_CHECK_MILLIS] = timestampMillis
         }
     }
 }

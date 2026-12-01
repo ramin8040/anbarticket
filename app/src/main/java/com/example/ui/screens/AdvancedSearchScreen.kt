@@ -77,6 +77,7 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.StatBadge
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.TopLevelTab
+import com.example.ui.icons.IconsaxVectors
 import com.example.util.PersianUtils
 import com.example.util.PersianUtils.toPersianNumber
 
@@ -103,7 +104,7 @@ fun AdvancedSearchScreen(
     snackbarHostState: SnackbarHostState,
     onToggleTheme: () -> Unit,
     onSelectTab: (TopLevelTab) -> Unit,
-    onOpenTicketViewer: (photoId: Long) -> Unit,
+    onOpenTicketViewer: (photoIds: List<Long>, selectedPhotoId: Long) -> Unit,
     onUpdateTicket: (
         photoId: Long,
         newPalletId: Long,
@@ -187,12 +188,12 @@ fun AdvancedSearchScreen(
                 title = {
                     Column {
                         Text(
-                            text = "جست‌وجوی پیشرفته تیکت‌ها",
+                            text = "🔍 جست‌وجوی پیشرفته تیکت‌ها",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "فیلتر بر اساس تاریخ، نوع کالا، شماره پالت و کارتن",
+                            text = "فیلتر بر اساس تاریخ شمسی، نوع کالا، شماره پالت و کارتن ✨",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -232,14 +233,14 @@ fun AdvancedSearchScreen(
                 item(key = "filter_panel") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
@@ -248,7 +249,7 @@ fun AdvancedSearchScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "فیلترهای جست‌وجو",
+                                    text = "🎛️ فیلترهای جست‌وجو",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -278,7 +279,7 @@ fun AdvancedSearchScreen(
                             // 1. Item Type (Pallet vs Carton)
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "نوع کالا (تیکت)",
+                                    text = "📦 نوع کالا (تیکت)",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -302,7 +303,7 @@ fun AdvancedSearchScreen(
                             // 2. Date Registration Filter (Presets + Exact Jalali Date)
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "تاریخ ثبت",
+                                    text = "📅 تاریخ ثبت",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -328,13 +329,14 @@ fun AdvancedSearchScreen(
                                     placeholder = { Text("مثلاً: ۱۴۰۵/۰۹/۰۱ یا ۱۴۰۵/۰۹") },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Filled.CalendarMonth,
+                                            imageVector = IconsaxVectors.Calendar1,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(19.dp),
                                         )
                                     },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("search_exact_date_input"),
@@ -353,13 +355,13 @@ fun AdvancedSearchScreen(
                                     placeholder = { Text("مثلاً: ۰۱") },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Filled.Inventory,
+                                            imageVector = IconsaxVectors.Box3D,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp),
                                         )
                                     },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("search_pallet_number_input"),
@@ -372,13 +374,13 @@ fun AdvancedSearchScreen(
                                     placeholder = { Text("مثلاً: ۵") },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Filled.Inventory2,
+                                            imageVector = IconsaxVectors.ArchiveBox,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp),
                                         )
                                     },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("search_carton_number_input"),
@@ -398,7 +400,7 @@ fun AdvancedSearchScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "نتایج جست‌وجو (${filteredTickets.size.toPersianNumber()} تیکت)",
+                            text = "📋 نتایج جست‌وجو (${filteredTickets.size.toPersianNumber()} تیکت)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -431,7 +433,12 @@ fun AdvancedSearchScreen(
                     items(filteredTickets, key = { it.id }) { ticket ->
                         TicketSearchResultCard(
                             ticket = ticket,
-                            onView = { onOpenTicketViewer(ticket.id) },
+                            onView = {
+                                onOpenTicketViewer(
+                                    filteredTickets.map { it.id },
+                                    ticket.id,
+                                )
+                            },
                             onEdit = { editingTicket = ticket },
                             onDelete = { deletingTicket = ticket },
                         )
@@ -592,7 +599,7 @@ private fun TicketSearchResultCard(
                     StatBadge(
                         label = "اقلام کارتن",
                         value = ticket.cartonItemCount ?: 0,
-                        icon = Icons.Filled.Layers,
+                        icon = IconsaxVectors.Layer,
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.weight(1f),
@@ -601,13 +608,13 @@ private fun TicketSearchResultCard(
                     StatBadge(
                         label = "کارتن پالت",
                         value = ticket.palletCartonCount,
-                        icon = Icons.Filled.Inventory2,
+                        icon = IconsaxVectors.Box3D,
                         modifier = Modifier.weight(1f),
                     )
                     StatBadge(
                         label = "اقلام پالت",
                         value = ticket.palletItemCount,
-                        icon = Icons.Filled.Layers,
+                        icon = IconsaxVectors.Layer,
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.weight(1f),
@@ -621,7 +628,7 @@ private fun TicketSearchResultCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Filled.FolderOpen,
+                    imageVector = IconsaxVectors.FolderOpen,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(14.dp),
@@ -651,7 +658,7 @@ private fun TicketSearchResultCard(
                         .testTag("search_view_ticket_${ticket.id}"),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Visibility,
+                        imageVector = IconsaxVectors.Eye,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -668,7 +675,7 @@ private fun TicketSearchResultCard(
                         .testTag("search_edit_ticket_${ticket.id}"),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Edit,
+                        imageVector = IconsaxVectors.Edit2,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -686,7 +693,7 @@ private fun TicketSearchResultCard(
                         .testTag("search_delete_ticket_${ticket.id}"),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Delete,
+                        imageVector = IconsaxVectors.Trash,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(16.dp),

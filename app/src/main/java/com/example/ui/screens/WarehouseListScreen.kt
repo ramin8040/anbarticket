@@ -28,8 +28,11 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material.icons.filled.Warehouse
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,7 +67,9 @@ import com.example.data.local.CloudBackupPreferences
 import com.example.data.local.GlobalStats
 import com.example.data.local.LastBackupStatus
 import com.example.data.local.WarehouseSummary
+import com.example.data.update.AppUpdateStatus
 import com.example.ui.components.AppBottomNavigationBar
+import com.example.ui.components.AppUpdateStatusBanner
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FolderPathBanner
@@ -74,6 +79,8 @@ import com.example.ui.components.SearchBarField
 import com.example.ui.components.StatBadge
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.TopLevelTab
+import com.example.ui.components.WarehouseFormDialog
+import com.example.ui.icons.IconsaxVectors
 import com.example.util.PersianUtils
 import com.example.util.PersianUtils.toPersianNumber
 
@@ -87,13 +94,15 @@ fun WarehouseListScreen(
     syncedPhotoCount: Int,
     isCloudSyncRunning: Boolean,
     isDarkTheme: Boolean,
+    updateStatus: AppUpdateStatus,
     snackbarHostState: SnackbarHostState,
     onToggleTheme: () -> Unit,
     onOpenCloudBackup: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
     onSelectTab: (TopLevelTab) -> Unit,
     onOpenWarehouse: (Long) -> Unit,
-    onAddWarehouse: (String, (String?) -> Unit) -> Unit,
-    onRenameWarehouse: (Long, String, (String?) -> Unit) -> Unit,
+    onAddWarehouse: (name: String, hasRacks: Boolean, defaultShelfLevels: Int, defaultBayCount: Int, onResult: (String?) -> Unit) -> Unit,
+    onUpdateWarehouse: (id: Long, name: String, hasRacks: Boolean, defaultShelfLevels: Int, defaultBayCount: Int, onResult: (String?) -> Unit) -> Unit,
     onDeleteWarehouse: (Long) -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -114,12 +123,12 @@ fun WarehouseListScreen(
                 title = {
                     Column {
                         Text(
-                            text = "تیکت‌شمار انبار",
+                            text = "🏭 تیکت‌شمار انبار",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "انبار ← ردیف ← پالت ← کارتن‌ها",
+                            text = "انبار ← ردیف ← پالت ← کارتن‌ها ✨",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -127,16 +136,38 @@ fun WarehouseListScreen(
                 },
                 actions = {
                     val pendingCount = (globalStats.totalPhotos - syncedPhotoCount).coerceAtLeast(0)
-                    val cloudIcon = when {
-                        !isCloudConfigured || cloudBackupPrefs.lastBackupStatus == LastBackupStatus.ERROR -> Icons.Filled.CloudOff
-                        isCloudSyncRunning || pendingCount > 0 -> Icons.Filled.CloudSync
-                        else -> Icons.Filled.CloudDone
-                    }
                     val cloudTint = when {
                         !isCloudConfigured -> MaterialTheme.colorScheme.secondary
                         cloudBackupPrefs.lastBackupStatus == LastBackupStatus.ERROR -> MaterialTheme.colorScheme.error
                         isCloudSyncRunning || pendingCount > 0 -> MaterialTheme.colorScheme.secondary
                         else -> MaterialTheme.colorScheme.tertiary
+                    }
+                    val hasUpdate = updateStatus is AppUpdateStatus.UpdateAvailable
+                    IconButton(
+                        onClick = onOpenUpdateDialog,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("warehouses_app_update_button"),
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (hasUpdate) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = IconsaxVectors.RefreshSquare,
+                                contentDescription = "به‌روزرسانی برنامه از گیتهاب",
+                                tint = when (updateStatus) {
+                                    is AppUpdateStatus.UpdateAvailable -> MaterialTheme.colorScheme.secondary
+                                    is AppUpdateStatus.UpToDate -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onOpenCloudBackup,
@@ -145,7 +176,7 @@ fun WarehouseListScreen(
                             .testTag("warehouses_cloud_backup_button"),
                     ) {
                         Icon(
-                            imageVector = cloudIcon,
+                            imageVector = IconsaxVectors.CloudConnection,
                             contentDescription = "پشتیبان‌گیری ابری (ابر آروان)",
                             tint = cloudTint,
                         )
@@ -170,9 +201,10 @@ fun WarehouseListScreen(
             ExtendedFloatingActionButton(
                 onClick = { showAddDialog = true },
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("انبار جدید") },
+                text = { Text("✨ انبار جدید") },
                 containerColor = MaterialTheme.colorScheme.secondary,
                 contentColor = MaterialTheme.colorScheme.onSecondary,
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.testTag("add_warehouse_fab"),
             )
         },
@@ -197,6 +229,15 @@ fun WarehouseListScreen(
                     )
                 }
 
+                if (updateStatus is AppUpdateStatus.UpdateAvailable) {
+                    item(key = "app_update_banner") {
+                        AppUpdateStatusBanner(
+                            updateStatus = updateStatus,
+                            onOpenUpdateDialog = onOpenUpdateDialog,
+                        )
+                    }
+                }
+
                 item(key = "root_folder_path") {
                     FolderPathBanner(
                         folderPath = "حافظه داخلی/${PersianUtils.ROOT_FOLDER_NAME}",
@@ -216,10 +257,10 @@ fun WarehouseListScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .clickable(onClick = onOpenCloudBackup)
                             .testTag("warehouses_cloud_backup_banner"),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer,
                         ),
@@ -228,39 +269,35 @@ fun WarehouseListScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = if (isCloudConfigured && pendingCount == 0 && cloudBackupPrefs.lastBackupAtMillis > 0L) {
                                     MaterialTheme.colorScheme.tertiaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.secondaryContainer
                                 },
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.size(42.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = if (isCloudConfigured && pendingCount == 0 && cloudBackupPrefs.lastBackupAtMillis > 0L) {
-                                            Icons.Filled.CloudDone
-                                        } else {
-                                            Icons.Filled.CloudSync
-                                        },
+                                        imageVector = IconsaxVectors.CloudConnection,
                                         contentDescription = null,
                                         tint = if (isCloudConfigured && pendingCount == 0 && cloudBackupPrefs.lastBackupAtMillis > 0L) {
                                             MaterialTheme.colorScheme.onTertiaryContainer
                                         } else {
                                             MaterialTheme.colorScheme.onSecondaryContainer
                                         },
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "مدیریت بکاپ‌ها و بازیابی (فایلی ZIP + ابری)",
+                                    text = "☁️ مدیریت بکاپ‌ها و بازیابی (ZIP + ابری)",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -329,10 +366,8 @@ fun WarehouseListScreen(
     }
 
     if (showAddDialog) {
-        NameInputDialog(
+        WarehouseFormDialog(
             title = "ایجاد انبار جدید",
-            label = "نام یا کد انبار",
-            placeholder = "مثلاً: انبار مرکزی یا سالن ۱",
             confirmLabel = "ایجاد انبار",
             onDismiss = { showAddDialog = false },
             onConfirm = onAddWarehouse,
@@ -340,15 +375,16 @@ fun WarehouseListScreen(
     }
 
     editingWarehouse?.let { target ->
-        NameInputDialog(
-            title = "ویرایش نام انبار",
-            label = "نام یا کد انبار",
-            placeholder = "مثلاً: انبار مرکزی",
-            initialValue = target.name,
+        WarehouseFormDialog(
+            title = "ویرایش تنظیمات انبار",
+            initialName = target.name,
+            initialHasRacks = target.hasRacks,
+            initialDefaultShelfLevels = target.defaultShelfLevels,
+            initialDefaultBayCount = target.defaultBayCount,
             confirmLabel = "ذخیره تغییرات",
             onDismiss = { editingWarehouse = null },
-            onConfirm = { newName, callback ->
-                onRenameWarehouse(target.id, newName, callback)
+            onConfirm = { newName, hasRacks, levels, bays, callback ->
+                onUpdateWarehouse(target.id, newName, hasRacks, levels, bays, callback)
             },
         )
     }
@@ -369,7 +405,7 @@ private fun GlobalStatsHeroCard(
     isDarkTheme: Boolean,
 ) {
     val gradientColors = if (isDarkTheme) {
-        listOf(Color(0xFF1E293B), Color(0xFF151E2B))
+        listOf(Color(0xFF1F2937), Color(0xFF111827))
     } else {
         listOf(Color(0xFF1E293B), Color(0xFF0F172A))
     }
@@ -377,11 +413,11 @@ private fun GlobalStatsHeroCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(Brush.horizontalGradient(gradientColors))
-            .padding(18.dp),
+            .padding(20.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -389,35 +425,36 @@ private fun GlobalStatsHeroCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "گزارش کلی انبارگردانی",
+                        text = "📊 گزارش کلی انبارگردانی",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "آرشیو آفلاین با پوشه‌بندی واقعی و واترمارک شمسی",
+                        text = "✨ آرشیو آفلاین با پوشه‌بندی واقعی و واترمارک شمسی",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFCBD5E1),
                     )
                 }
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = Color(0x33F59E0B),
+                    border = BorderStroke(1.dp, Color(0x55F59E0B)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.PhotoLibrary,
+                            imageVector = IconsaxVectors.Gallery,
                             contentDescription = null,
                             tint = Color(0xFFF59E0B),
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "${stats.totalPhotos.toPersianNumber()} تیکت",
+                            text = "📸 ${stats.totalPhotos.toPersianNumber()} تیکت",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFFDE68A),
@@ -431,22 +468,22 @@ private fun GlobalStatsHeroCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 HeroMetricTile(
-                    label = "انبار",
+                    label = "🏭 انبار",
                     value = stats.warehouseCount.toPersianNumber(),
                     modifier = Modifier.weight(1f),
                 )
                 HeroMetricTile(
-                    label = "پالت",
+                    label = "📦 پالت",
                     value = stats.palletCount.toPersianNumber(),
                     modifier = Modifier.weight(1f),
                 )
                 HeroMetricTile(
-                    label = "کارتن",
+                    label = "🗃️ کارتن",
                     value = stats.totalCartons.toPersianNumber(),
                     modifier = Modifier.weight(1f),
                 )
                 HeroMetricTile(
-                    label = "اقلام",
+                    label = "🔢 اقلام",
                     value = stats.totalItems.toPersianNumber(),
                     modifier = Modifier.weight(1f),
                 )
@@ -463,8 +500,9 @@ private fun HeroMetricTile(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = Color(0x1FFFFFFF),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0x1AFFFFFF),
+        border = BorderStroke(1.dp, Color(0x22FFFFFF)),
     ) {
         Column(
             modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
@@ -481,7 +519,7 @@ private fun HeroMetricTile(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFFCBD5E1),
+                color = Color(0xFFE2E8F0),
                 maxLines = 1,
             )
         }
@@ -498,17 +536,17 @@ private fun WarehouseCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("warehouse_card_${warehouse.id}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -516,13 +554,13 @@ private fun WarehouseCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(46.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Filled.Warehouse,
+                            imageVector = IconsaxVectors.Warehouse,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(24.dp),
@@ -532,18 +570,37 @@ private fun WarehouseCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = warehouse.name,
+                        text = if (warehouse.hasRacks) "🏗️ ${warehouse.name}" else "🏭 ${warehouse.name}",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val unitLabel = if (warehouse.hasRacks) "قفسه" else "ردیف"
                     Text(
-                        text = "${warehouse.rowCount.toPersianNumber()} ردیف  •  ${warehouse.palletCount.toPersianNumber()} پالت",
+                        text = "${warehouse.rowCount.toPersianNumber()} $unitLabel  •  ${warehouse.palletCount.toPersianNumber()} پالت",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (warehouse.hasRacks) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                        ) {
+                            Text(
+                                text = "🏗️ قفسه‌بندی ${warehouse.defaultShelfLevels.toPersianNumber()} طبقه × ${warehouse.defaultBayCount.toPersianNumber()} جایگاه (چپ و راست)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
                 }
                 OverflowActionMenu(
                     onEdit = onEdit,
@@ -564,13 +621,13 @@ private fun WarehouseCard(
                 StatBadge(
                     label = "کارتن",
                     value = warehouse.totalCartons,
-                    icon = Icons.Filled.Inventory2,
+                    icon = IconsaxVectors.Box3D,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
                     label = "اقلام",
                     value = warehouse.totalItems,
-                    icon = Icons.Filled.Layers,
+                    icon = IconsaxVectors.Layer,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.weight(1f),
@@ -578,7 +635,7 @@ private fun WarehouseCard(
                 StatBadge(
                     label = "عکس",
                     value = warehouse.photoCount,
-                    icon = Icons.Filled.PhotoLibrary,
+                    icon = IconsaxVectors.Gallery,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.weight(1f),

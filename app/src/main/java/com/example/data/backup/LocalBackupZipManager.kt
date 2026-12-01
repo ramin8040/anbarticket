@@ -473,12 +473,30 @@ class LocalBackupZipManager(
                     it.name.trim().equals(bWh.name.trim(), ignoreCase = true)
                 }
                 val targetId = if (match != null) {
+                    if (!match.hasRacks && bWh.hasRacks) {
+                        dao.updateWarehouse(match.id, match.name, true, bWh.defaultShelfLevels, bWh.defaultBayCount)
+                    }
                     match.id
                 } else {
                     val createdId = dao.insertWarehouse(
-                        WarehouseEntity(name = bWh.name.trim(), createdAt = bWh.createdAt),
+                        WarehouseEntity(
+                            name = bWh.name.trim(),
+                            createdAt = bWh.createdAt,
+                            hasRacks = bWh.hasRacks,
+                            defaultShelfLevels = bWh.defaultShelfLevels,
+                            defaultBayCount = bWh.defaultBayCount,
+                        ),
                     )
-                    existingWarehouses.add(WarehouseEntity(id = createdId, name = bWh.name.trim(), createdAt = bWh.createdAt))
+                    existingWarehouses.add(
+                        WarehouseEntity(
+                            id = createdId,
+                            name = bWh.name.trim(),
+                            createdAt = bWh.createdAt,
+                            hasRacks = bWh.hasRacks,
+                            defaultShelfLevels = bWh.defaultShelfLevels,
+                            defaultBayCount = bWh.defaultBayCount,
+                        ),
+                    )
                     mergedWarehouses++
                     createdId
                 }
@@ -493,12 +511,30 @@ class LocalBackupZipManager(
                     it.warehouseId == targetWhId && it.name.trim().equals(bRow.name.trim(), ignoreCase = true)
                 }
                 val targetId = if (match != null) {
+                    if (match.levelCount == 0 && bRow.levelCount > 0) {
+                        dao.updateRow(match.id, match.name, bRow.levelCount, bRow.bayCount)
+                    }
                     match.id
                 } else {
                     val createdId = dao.insertRow(
-                        RowEntity(warehouseId = targetWhId, name = bRow.name.trim(), createdAt = bRow.createdAt),
+                        RowEntity(
+                            warehouseId = targetWhId,
+                            name = bRow.name.trim(),
+                            createdAt = bRow.createdAt,
+                            levelCount = bRow.levelCount,
+                            bayCount = bRow.bayCount,
+                        ),
                     )
-                    existingRows.add(RowEntity(id = createdId, warehouseId = targetWhId, name = bRow.name.trim(), createdAt = bRow.createdAt))
+                    existingRows.add(
+                        RowEntity(
+                            id = createdId,
+                            warehouseId = targetWhId,
+                            name = bRow.name.trim(),
+                            createdAt = bRow.createdAt,
+                            levelCount = bRow.levelCount,
+                            bayCount = bRow.bayCount,
+                        ),
+                    )
                     mergedRows++
                     createdId
                 }
@@ -515,8 +551,16 @@ class LocalBackupZipManager(
                 val targetId = if (match != null) {
                     val updatedCartons = max(match.cartonCount, bPallet.cartonCount)
                     val updatedItems = max(match.itemCount, bPallet.itemCount)
-                    if (updatedCartons != match.cartonCount || updatedItems != match.itemCount) {
-                        dao.updatePallet(match.id, match.name, updatedCartons, updatedItems)
+                    val updatedLevel = if (match.shelfLevel == 0 && bPallet.shelfLevel > 0) bPallet.shelfLevel else match.shelfLevel
+                    val updatedSide = if (match.shelfSide.isBlank() && bPallet.shelfSide.isNotBlank()) bPallet.shelfSide else match.shelfSide
+                    val updatedPosition = if (match.shelfPosition == 0 && bPallet.shelfPosition > 0) bPallet.shelfPosition else match.shelfPosition
+                    if (updatedCartons != match.cartonCount ||
+                        updatedItems != match.itemCount ||
+                        updatedLevel != match.shelfLevel ||
+                        updatedSide != match.shelfSide ||
+                        updatedPosition != match.shelfPosition
+                    ) {
+                        dao.updatePalletWithShelf(match.id, match.name, updatedCartons, updatedItems, updatedLevel, updatedSide, updatedPosition)
                     }
                     match.id
                 } else {
@@ -527,6 +571,9 @@ class LocalBackupZipManager(
                             cartonCount = bPallet.cartonCount,
                             itemCount = bPallet.itemCount,
                             createdAt = bPallet.createdAt,
+                            shelfLevel = bPallet.shelfLevel,
+                            shelfSide = bPallet.shelfSide,
+                            shelfPosition = bPallet.shelfPosition,
                         ),
                     )
                     existingPallets.add(
@@ -537,6 +584,9 @@ class LocalBackupZipManager(
                             cartonCount = bPallet.cartonCount,
                             itemCount = bPallet.itemCount,
                             createdAt = bPallet.createdAt,
+                            shelfLevel = bPallet.shelfLevel,
+                            shelfSide = bPallet.shelfSide,
+                            shelfPosition = bPallet.shelfPosition,
                         ),
                     )
                     mergedPallets++

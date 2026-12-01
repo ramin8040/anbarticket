@@ -4,12 +4,105 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.example.util.PersianUtils.toPersianNumber
+
+enum class ShelfSide(val code: String, val persianLabel: String, val shortLabel: String) {
+    NONE("", "تعیین‌نشده", ""),
+    RIGHT("RIGHT", "سمت راست", "راست"),
+    LEFT("LEFT", "سمت چپ", "چپ"),
+    ;
+
+    companion object {
+        fun fromCode(code: String?): ShelfSide {
+            val normalized = code?.trim()?.uppercase().orEmpty()
+            return entries.firstOrNull { it.code == normalized } ?: NONE
+        }
+    }
+}
+
+object ShelfPositionFormatter {
+    fun formatFull(level: Int, sideCode: String, position: Int = 0): String {
+        val side = ShelfSide.fromCode(sideCode)
+        val parts = buildList {
+            if (level > 0) add("طبقه ${level.toPersianNumber()}")
+            if (position > 0) add("جایگاه ${position.toPersianNumber()}")
+            if (side != ShelfSide.NONE) add(side.persianLabel)
+        }
+        return parts.joinToString(" • ")
+    }
+
+    fun formatCompact(level: Int, sideCode: String, position: Int = 0): String {
+        val side = ShelfSide.fromCode(sideCode)
+        return when {
+            level > 0 && position > 0 && side != ShelfSide.NONE ->
+                "ط${level.toPersianNumber()}-ج${position.toPersianNumber()}-${side.shortLabel}"
+            level > 0 && position > 0 ->
+                "ط${level.toPersianNumber()}-ج${position.toPersianNumber()}"
+            level > 0 && side != ShelfSide.NONE ->
+                "ط${level.toPersianNumber()}-${side.shortLabel}"
+            level > 0 ->
+                "طبقه ${level.toPersianNumber()}"
+            position > 0 && side != ShelfSide.NONE ->
+                "ج${position.toPersianNumber()}-${side.shortLabel}"
+            position > 0 ->
+                "جایگاه ${position.toPersianNumber()}"
+            side != ShelfSide.NONE ->
+                side.shortLabel
+            else -> ""
+        }
+    }
+
+    fun formatRackSpec(levelCount: Int, bayCount: Int): String {
+        return when {
+            levelCount > 0 && bayCount > 0 ->
+                "${levelCount.toPersianNumber()} طبقه × ${bayCount.toPersianNumber()} جایگاه"
+            levelCount > 0 ->
+                "${levelCount.toPersianNumber()} طبقه"
+            else -> ""
+        }
+    }
+
+    fun totalSlots(levelCount: Int, bayCount: Int): Int {
+        return if (levelCount > 0 && bayCount > 0) levelCount * bayCount * 2 else 0
+    }
+
+    fun suggestPalletName(
+        level: Int,
+        sideCode: String,
+        existingNames: Set<String>,
+        position: Int = 0,
+    ): String {
+        val side = ShelfSide.fromCode(sideCode)
+        val base = when {
+            level > 0 && position > 0 && side != ShelfSide.NONE ->
+                "پالت ط${level.toPersianNumber()}-ج${position.toPersianNumber()}-${side.shortLabel}"
+            level > 0 && position > 0 ->
+                "پالت ط${level.toPersianNumber()}-ج${position.toPersianNumber()}"
+            level > 0 && side != ShelfSide.NONE ->
+                "پالت ط${level.toPersianNumber()}-${side.shortLabel}"
+            level > 0 ->
+                "پالت طبقه ${level.toPersianNumber()}"
+            else -> "پالت ۱"
+        }
+        if (base !in existingNames) return base
+        var idx = 2
+        while (idx <= 99) {
+            val candidate = "$base (${idx.toPersianNumber()})"
+            if (candidate !in existingNames) return candidate
+            idx++
+        }
+        return base
+    }
+}
 
 @Entity(tableName = "warehouses")
 data class WarehouseEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val name: String,
     val createdAt: Long = System.currentTimeMillis(),
+    val hasRacks: Boolean = false,
+    val defaultShelfLevels: Int = 4,
+    val defaultBayCount: Int = 7,
 )
 
 @Entity(
@@ -29,6 +122,8 @@ data class RowEntity(
     val warehouseId: Long,
     val name: String,
     val createdAt: Long = System.currentTimeMillis(),
+    val levelCount: Int = 0,
+    val bayCount: Int = 0,
 )
 
 @Entity(
@@ -50,6 +145,9 @@ data class PalletEntity(
     val cartonCount: Int = 0,
     val itemCount: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
+    val shelfLevel: Int = 0,
+    val shelfSide: String = "",
+    val shelfPosition: Int = 0,
 )
 
 @Entity(
@@ -138,6 +236,9 @@ data class WarehouseSummary(
     val totalCartons: Int,
     val totalItems: Int,
     val photoCount: Int,
+    val hasRacks: Boolean = false,
+    val defaultShelfLevels: Int = 4,
+    val defaultBayCount: Int = 7,
 )
 
 data class RowSummary(
@@ -149,6 +250,8 @@ data class RowSummary(
     val totalCartons: Int,
     val totalItems: Int,
     val photoCount: Int,
+    val levelCount: Int = 0,
+    val bayCount: Int = 0,
 )
 
 data class PalletSummary(
@@ -162,6 +265,9 @@ data class PalletSummary(
     val cartonsTotalItems: Int,
     val palletPhotoCount: Int,
     val totalPhotoCount: Int,
+    val shelfLevel: Int = 0,
+    val shelfSide: String = "",
+    val shelfPosition: Int = 0,
 )
 
 data class CartonSummary(
@@ -182,6 +288,11 @@ data class PalletPathInfo(
     val palletName: String,
     val cartonCount: Int,
     val itemCount: Int,
+    val rowLevelCount: Int = 0,
+    val rowBayCount: Int = 0,
+    val shelfLevel: Int = 0,
+    val shelfSide: String = "",
+    val shelfPosition: Int = 0,
 )
 
 data class CartonPathInfo(
@@ -194,6 +305,9 @@ data class CartonPathInfo(
     val cartonId: Long,
     val cartonName: String,
     val itemCount: Int,
+    val shelfLevel: Int = 0,
+    val shelfSide: String = "",
+    val shelfPosition: Int = 0,
 )
 
 data class RowPathInfo(
@@ -201,6 +315,9 @@ data class RowPathInfo(
     val warehouseName: String,
     val rowId: Long,
     val rowName: String,
+    val warehouseHasRacks: Boolean = false,
+    val levelCount: Int = 0,
+    val bayCount: Int = 0,
 )
 
 data class TicketDetailItem(
@@ -222,6 +339,9 @@ data class TicketDetailItem(
     val capturedAt: Long,
     val jalaliDateTime: String,
     val note: String,
+    val shelfLevel: Int = 0,
+    val shelfSide: String = "",
+    val shelfPosition: Int = 0,
 ) {
     val isCartonTicket: Boolean get() = cartonId != null
 }
@@ -238,6 +358,8 @@ data class RowReportItem(
     val palletTicketCount: Int,
     val cartonTicketCount: Int,
     val totalTicketCount: Int,
+    val levelCount: Int = 0,
+    val bayCount: Int = 0,
 )
 
 data class PalletOptionItem(
@@ -249,4 +371,7 @@ data class PalletOptionItem(
     val palletName: String,
     val cartonCount: Int,
     val itemCount: Int,
+    val shelfLevel: Int = 0,
+    val shelfSide: String = "",
+    val shelfPosition: Int = 0,
 )

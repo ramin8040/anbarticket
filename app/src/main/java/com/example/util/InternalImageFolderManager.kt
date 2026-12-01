@@ -309,6 +309,30 @@ class InternalImageFolderManager(
         renameOrMergeDirectory(oldDir, newDir)
     }
 
+    // --- Moving Physical Folders Across Parents ---
+
+    suspend fun moveRowDirectory(
+        oldWarehouseName: String,
+        rowName: String,
+        newWarehouseName: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val oldDir = resolveRowDir(oldWarehouseName, rowName)
+        val newDir = resolveRowDir(newWarehouseName, rowName)
+        renameOrMergeDirectory(oldDir, newDir)
+    }
+
+    suspend fun movePalletDirectory(
+        oldWarehouseName: String,
+        oldRowName: String,
+        palletName: String,
+        newWarehouseName: String,
+        newRowName: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val oldDir = resolvePalletDir(oldWarehouseName, oldRowName, palletName)
+        val newDir = resolvePalletDir(newWarehouseName, newRowName, palletName)
+        renameOrMergeDirectory(oldDir, newDir)
+    }
+
     // --- Recursive Physical Folder Deletion ---
 
     suspend fun deleteWarehouseDirectory(warehouseName: String): Boolean = withContext(Dispatchers.IO) {

@@ -55,15 +55,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.RowSummary
 import com.example.data.local.WarehouseEntity
+import com.example.data.local.WarehouseSummary
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FolderPathBanner
 import com.example.ui.components.HierarchyBreadcrumb
-import com.example.ui.components.NameInputDialog
+import com.example.ui.components.MoveRowDialog
 import com.example.ui.components.OverflowActionMenu
+import com.example.ui.components.RowFormDialog
 import com.example.ui.components.SearchBarField
 import com.example.ui.components.StatBadge
 import com.example.ui.components.ThemeToggleButton
+import com.example.ui.icons.IconsaxVectors
 import com.example.util.PersianUtils
 import com.example.util.PersianUtils.toPersianNumber
 
@@ -72,22 +75,31 @@ import com.example.util.PersianUtils.toPersianNumber
 fun RowListScreen(
     warehouse: WarehouseEntity?,
     rows: List<RowSummary>,
+    allWarehouses: List<WarehouseSummary>,
     isDarkTheme: Boolean,
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     onToggleTheme: () -> Unit,
+    onOpenGallery: () -> Unit,
     onOpenMap: () -> Unit,
     onOpenRow: (Long) -> Unit,
-    onAddRow: (String, (String?) -> Unit) -> Unit,
-    onRenameRow: (Long, String, (String?) -> Unit) -> Unit,
+    onAddRow: (name: String, levelCount: Int, bayCount: Int, onResult: (String?) -> Unit) -> Unit,
+    onUpdateRow: (rowId: Long, name: String, levelCount: Int, bayCount: Int, onResult: (String?) -> Unit) -> Unit,
+    onMoveRow: (rowId: Long, targetWarehouseId: Long, (String?) -> Unit) -> Unit,
     onDeleteRow: (Long) -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingRow by remember { mutableStateOf<RowSummary?>(null) }
+    var movingRow by remember { mutableStateOf<RowSummary?>(null) }
     var deletingRow by remember { mutableStateOf<RowSummary?>(null) }
 
     val warehouseName = warehouse?.name ?: "انبار"
+    val warehouseHasRacks = warehouse?.hasRacks == true
+    val warehouseDefaultLevels = (warehouse?.defaultShelfLevels ?: 4).coerceIn(2, 6)
+    val warehouseDefaultBays = (warehouse?.defaultBayCount ?: 7).coerceIn(1, 30)
+    val unitPlural = if (warehouseHasRacks) "قفسه‌ها" else "ردیف‌های انبار"
+    val unitSingular = if (warehouseHasRacks) "قفسه" else "ردیف"
     val filteredRows = remember(rows, searchQuery) {
         if (searchQuery.isBlank()) rows
         else rows.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
@@ -101,14 +113,15 @@ fun RowListScreen(
                 title = {
                     Column {
                         Text(
-                            text = warehouseName,
+                            text = if (warehouseHasRacks) "🏗️ $warehouseName" else "🏭 $warehouseName",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "ردیف‌های انبار (${rows.size.toPersianNumber()} ردیف)",
+                            text = "$unitPlural (${rows.size.toPersianNumber()} $unitSingular)" +
+                                if (warehouseHasRacks) " • ${warehouseDefaultLevels.toPersianNumber()} طبقه × ${warehouseDefaultBays.toPersianNumber()} جایگاه" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -129,13 +142,25 @@ fun RowListScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = onOpenGallery,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("rows_open_gallery_button"),
+                    ) {
+                        Icon(
+                            imageVector = IconsaxVectors.Gallery,
+                            contentDescription = "گالری تصاویر این انبار",
+                            tint = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    IconButton(
                         onClick = onOpenMap,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("rows_open_map_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Map,
+                            imageVector = IconsaxVectors.Map1,
                             contentDescription = "نقشه ایزومتریک و دو بعدی سوله",
                             tint = MaterialTheme.colorScheme.secondary,
                         )
@@ -154,9 +179,10 @@ fun RowListScreen(
             ExtendedFloatingActionButton(
                 onClick = { showAddDialog = true },
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("ردیف جدید") },
+                text = { Text(if (warehouseHasRacks) "✨ قفسه جدید" else "✨ ردیف جدید") },
                 containerColor = MaterialTheme.colorScheme.secondary,
                 contentColor = MaterialTheme.colorScheme.onSecondary,
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.testTag("add_row_fab"),
             )
         },
@@ -188,10 +214,10 @@ fun RowListScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .clickable(onClick = onOpenMap)
                             .testTag("rows_open_hall_map_card"),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         ),
@@ -205,13 +231,13 @@ fun RowListScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(40.dp),
+                                modifier = Modifier.size(42.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Filled.Map,
+                                        imageVector = IconsaxVectors.Map1,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSecondary,
                                         modifier = Modifier.size(22.dp),
@@ -220,7 +246,7 @@ fun RowListScreen(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "نقشه ایزومتریک و دو بعدی سوله",
+                                    text = "🗺️ نقشه ایزومتریک و دو بعدی سوله",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -277,6 +303,7 @@ fun RowListScreen(
                         RowSummaryCard(
                             row = row,
                             onClick = { onOpenRow(row.id) },
+                            onMove = { movingRow = row },
                             onEdit = { editingRow = row },
                             onDelete = { deletingRow = row },
                         )
@@ -287,26 +314,43 @@ fun RowListScreen(
     }
 
     if (showAddDialog) {
-        NameInputDialog(
-            title = "افزودن ردیف جدید",
-            label = "نام یا شماره ردیف",
-            placeholder = "مثلاً: ردیف ۱ یا ردیف A",
-            confirmLabel = "ثبت ردیف",
+        RowFormDialog(
+            title = if (warehouseHasRacks) "افزودن قفسه جدید" else "افزودن ردیف / قفسه جدید",
+            initialLevelCount = if (warehouseHasRacks) warehouseDefaultLevels else 0,
+            initialBayCount = if (warehouseHasRacks) warehouseDefaultBays else 0,
+            defaultRackLevels = warehouseDefaultLevels,
+            defaultRackBayCount = warehouseDefaultBays,
+            confirmLabel = if (warehouseHasRacks) "ثبت قفسه" else "ثبت ردیف",
             onDismiss = { showAddDialog = false },
             onConfirm = onAddRow,
         )
     }
 
     editingRow?.let { target ->
-        NameInputDialog(
-            title = "ویرایش نام ردیف",
-            label = "نام یا شماره ردیف",
-            placeholder = "مثلاً: ردیف ۱",
-            initialValue = target.name,
+        RowFormDialog(
+            title = if (target.levelCount > 0) "ویرایش تنظیمات قفسه" else "ویرایش ردیف / قفسه",
+            initialName = target.name,
+            initialLevelCount = target.levelCount,
+            initialBayCount = target.bayCount,
+            defaultRackLevels = warehouseDefaultLevels,
+            defaultRackBayCount = warehouseDefaultBays,
             confirmLabel = "ذخیره تغییرات",
             onDismiss = { editingRow = null },
-            onConfirm = { newName, callback ->
-                onRenameRow(target.id, newName, callback)
+            onConfirm = { newName, newLevels, newBays, callback ->
+                onUpdateRow(target.id, newName, newLevels, newBays, callback)
+            },
+        )
+    }
+
+    movingRow?.let { target ->
+        MoveRowDialog(
+            rowName = target.name,
+            currentWarehouseId = target.warehouseId,
+            currentWarehouseName = warehouseName,
+            warehouses = allWarehouses,
+            onDismiss = { movingRow = null },
+            onConfirm = { targetWhId, callback ->
+                onMoveRow(target.id, targetWhId, callback)
             },
         )
     }
@@ -325,23 +369,24 @@ fun RowListScreen(
 private fun RowSummaryCard(
     row: RowSummary,
     onClick: () -> Unit,
+    onMove: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("row_card_${row.id}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -349,13 +394,13 @@ private fun RowSummaryCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(46.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Filled.ViewColumn,
+                            imageVector = IconsaxVectors.RowVertical,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(22.dp),
@@ -365,22 +410,37 @@ private fun RowSummaryCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = row.name,
+                        text = if (row.levelCount > 0) "🏗️ ${row.name}" else "🗂️ ${row.name}",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = "${row.palletCount.toPersianNumber()} پالت ثبت‌شده",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (row.levelCount > 0) {
+                        val effectiveBays = if (row.bayCount > 0) row.bayCount else 7
+                        val totalSlots = row.levelCount * effectiveBays * 2
+                        Text(
+                            text = "${row.palletCount.toPersianNumber()} پالت  •  قفسه ${row.levelCount.toPersianNumber()} طبقه × ${effectiveBays.toPersianNumber()} جایگاه (${totalSlots.toPersianNumber()} جایگاه)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            text = "${row.palletCount.toPersianNumber()} پالت ثبت‌شده",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 OverflowActionMenu(
                     onEdit = onEdit,
                     onDelete = onDelete,
+                    onMove = onMove,
+                    moveLabel = "انتقال به انبار دیگر",
                     testTagPrefix = "row_${row.id}",
                 )
                 Icon(
@@ -397,13 +457,13 @@ private fun RowSummaryCard(
                 StatBadge(
                     label = "کارتن",
                     value = row.totalCartons,
-                    icon = Icons.Filled.Inventory2,
+                    icon = IconsaxVectors.Box3D,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
                     label = "اقلام",
                     value = row.totalItems,
-                    icon = Icons.Filled.Layers,
+                    icon = IconsaxVectors.Layer,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.weight(1f),
@@ -411,7 +471,7 @@ private fun RowSummaryCard(
                 StatBadge(
                     label = "عکس",
                     value = row.photoCount,
-                    icon = Icons.Filled.PhotoLibrary,
+                    icon = IconsaxVectors.Gallery,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.weight(1f),

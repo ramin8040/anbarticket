@@ -484,6 +484,9 @@ class CloudBackupManager(
                         put("id", w.id)
                         put("name", w.name)
                         put("createdAt", w.createdAt)
+                        put("hasRacks", w.hasRacks)
+                        put("defaultShelfLevels", w.defaultShelfLevels)
+                        put("defaultBayCount", w.defaultBayCount)
                     },
                 )
             }
@@ -497,6 +500,8 @@ class CloudBackupManager(
                         put("warehouseId", r.warehouseId)
                         put("name", r.name)
                         put("createdAt", r.createdAt)
+                        put("levelCount", r.levelCount)
+                        put("bayCount", r.bayCount)
                     },
                 )
             }
@@ -512,6 +517,9 @@ class CloudBackupManager(
                         put("cartonCount", p.cartonCount)
                         put("itemCount", p.itemCount)
                         put("createdAt", p.createdAt)
+                        put("shelfLevel", p.shelfLevel)
+                        put("shelfSide", p.shelfSide)
+                        put("shelfPosition", p.shelfPosition)
                     },
                 )
             }
@@ -569,6 +577,9 @@ class CloudBackupManager(
                         id = obj.getLong("id"),
                         name = obj.getString("name"),
                         createdAt = obj.optLong("createdAt", createdAtMillis),
+                        hasRacks = obj.optBoolean("hasRacks", false),
+                        defaultShelfLevels = obj.optInt("defaultShelfLevels", 4).coerceIn(2, 6),
+                        defaultBayCount = obj.optInt("defaultBayCount", 7).coerceIn(1, 30),
                     ),
                 )
             }
@@ -577,12 +588,20 @@ class CloudBackupManager(
             val rArr = root.optJSONArray("rows") ?: JSONArray()
             for (i in 0 until rArr.length()) {
                 val obj = rArr.getJSONObject(i)
+                val levelCount = obj.optInt("levelCount", 0).coerceAtLeast(0)
+                val bayCount = if (levelCount > 0) {
+                    obj.optInt("bayCount", 7).coerceIn(1, 30)
+                } else {
+                    0
+                }
                 rows.add(
                     RowEntity(
                         id = obj.getLong("id"),
                         warehouseId = obj.getLong("warehouseId"),
                         name = obj.getString("name"),
                         createdAt = obj.optLong("createdAt", createdAtMillis),
+                        levelCount = levelCount,
+                        bayCount = bayCount,
                     ),
                 )
             }
@@ -599,6 +618,9 @@ class CloudBackupManager(
                         cartonCount = obj.optInt("cartonCount", 0).coerceAtLeast(0),
                         itemCount = obj.optInt("itemCount", 0).coerceAtLeast(0),
                         createdAt = obj.optLong("createdAt", createdAtMillis),
+                        shelfLevel = obj.optInt("shelfLevel", 0).coerceAtLeast(0),
+                        shelfSide = obj.optString("shelfSide", ""),
+                        shelfPosition = obj.optInt("shelfPosition", 0).coerceAtLeast(0),
                     ),
                 )
             }

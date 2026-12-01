@@ -98,4 +98,10 @@
     <string name="cloud_backup_subtitle">ابر آروان و فضای ابری سازگار با S3</string>
     <string name="cloud_backup_now">پشتیبان‌گیری فوری</string>
     <string name="cloud_restore_now">بازیابی کامل از ابر</string>
+
+    <!-- App Update (GitHub Releases) -->
+    <string name="app_update_title">به‌روزرسانی برنامه</string>
+    <string name="app_update_available_banner">نسخه جدید در گیتهاب منتشر شده است</string>
+    <string name="app_update_check_now">بررسی به‌روزرسانی</string>
+    <string name="app_update_download_install">دریافت و نصب از گیتهاب</string>
 </resources>

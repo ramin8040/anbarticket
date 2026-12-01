@@ -63,6 +63,7 @@ import com.example.ui.components.FolderPathBanner
 import com.example.ui.components.HierarchyBreadcrumb
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.TicketPhotoTile
+import com.example.ui.icons.IconsaxVectors
 import com.example.util.PersianUtils
 import com.example.util.PersianUtils.toPersianNumber
 
@@ -132,7 +133,7 @@ fun CartonDetailScreen(
                 title = {
                     Column {
                         Text(
-                            text = cartonName,
+                            text = "🗃️ $cartonName",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -168,7 +169,7 @@ fun CartonDetailScreen(
                             .testTag("edit_carton_detail_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Edit,
+                            imageVector = IconsaxVectors.Edit2,
                             contentDescription = "ویرایش کارتن",
                         )
                     }
@@ -205,14 +206,14 @@ fun CartonDetailScreen(
                 item(key = "carton_item_count_card") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -221,13 +222,13 @@ fun CartonDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.tertiaryContainer,
-                                    modifier = Modifier.size(44.dp),
+                                    modifier = Modifier.size(46.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Filled.Layers,
+                                            imageVector = IconsaxVectors.Layer,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                         )
@@ -235,7 +236,7 @@ fun CartonDetailScreen(
                                 }
                                 Column {
                                     Text(
-                                        text = "تعداد اقلام شمارش‌شده کارتن",
+                                        text = "🔢 تعداد اقلام شمارش‌شده کارتن",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -253,7 +254,7 @@ fun CartonDetailScreen(
                                 modifier = Modifier.testTag("inline_edit_carton_count"),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Edit,
+                                    imageVector = IconsaxVectors.Edit2,
                                     contentDescription = null,
                                     modifier = Modifier.size(15.dp),
                                 )

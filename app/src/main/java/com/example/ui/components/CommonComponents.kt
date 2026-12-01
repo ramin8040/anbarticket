@@ -1,10 +1,16 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +21,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +46,8 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.ManageSearch
@@ -56,14 +66,14 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,24 +87,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.local.CartonEntity
 import com.example.data.local.PalletOptionItem
+import com.example.data.local.RowReportItem
+import com.example.data.local.ShelfPositionFormatter
+import com.example.data.local.ShelfSide
 import com.example.data.local.TicketDetailItem
 import com.example.data.local.TicketPhotoEntity
+import com.example.data.local.WarehouseSummary
+import com.example.ui.icons.IconsaxVectors
 import com.example.util.PersianUtils
 import com.example.util.PersianUtils.toPersianNumber
 
@@ -104,17 +130,26 @@ fun ThemeToggleButton(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    IconButton(
-        onClick = onToggle,
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .testTag("theme_toggle_button"),
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.padding(horizontal = 2.dp),
     ) {
-        Icon(
-            imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-            contentDescription = if (isDarkTheme) "تغییر به حالت روشن" else "تغییر به حالت تیره",
-            tint = MaterialTheme.colorScheme.secondary,
-        )
+        IconButton(
+            onClick = onToggle,
+            modifier = Modifier
+                .size(40.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("theme_toggle_button"),
+        ) {
+            Icon(
+                imageVector = if (isDarkTheme) IconsaxVectors.Sun1 else IconsaxVectors.Moon,
+                contentDescription = if (isDarkTheme) "☀️ تغییر به حالت روشن" else "🌙 تغییر به حالت تیره",
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
@@ -132,16 +167,27 @@ fun HierarchyBreadcrumb(
     ) {
         segments.forEachIndexed { index, label ->
             val isLast = index == segments.lastIndex
+            val emojiPrefix = when (index) {
+                0 -> "🏭 "
+                1 -> "🗂️ "
+                2 -> "📦 "
+                else -> "🗃️ "
+            }
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = if (isLast) {
                     MaterialTheme.colorScheme.secondaryContainer
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerHigh
                 },
+                border = if (isLast) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+                } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                },
             ) {
                 Text(
-                    text = label,
+                    text = "$emojiPrefix$label",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (isLast) FontWeight.Bold else FontWeight.Medium,
                     color = if (isLast) {
@@ -151,7 +197,7 @@ fun HierarchyBreadcrumb(
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                 )
             }
             if (!isLast) {
@@ -173,34 +219,35 @@ fun FolderPathBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(11.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.size(34.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
+                modifier = Modifier.size(38.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Filled.FolderOpen,
+                        imageVector = IconsaxVectors.FolderOpen,
                         contentDescription = "مسیر پوشه روی حافظه",
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "مسیر پوشه در حافظه گوشی",
+                    text = "📁 مسیر پوشه واقعی در حافظه گوشی",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -209,7 +256,7 @@ fun FolderPathBanner(
                     Text(
                         text = folderPath,
                         style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -235,20 +282,21 @@ fun SearchBarField(
         onValueChange = onQueryChange,
         placeholder = {
             Text(
-                text = placeholder,
+                text = "🔍 $placeholder",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
         leadingIcon = {
             Icon(
-                imageVector = Icons.Filled.Search,
+                imageVector = IconsaxVectors.SearchStatus,
                 contentDescription = "جست‌وجو",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(20.dp),
             )
         },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag(testTag),
@@ -297,6 +345,8 @@ fun OverflowActionMenu(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     testTagPrefix: String,
+    onMove: (() -> Unit)? = null,
+    moveLabel: String = "جابجایی",
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -316,12 +366,31 @@ fun OverflowActionMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
+        if (onMove != null) {
+                DropdownMenuItem(
+                    text = { Text("🔄 $moveLabel") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = IconsaxVectors.ArrowSwapHorizontal,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onMove()
+                    },
+                    modifier = Modifier.testTag("${testTagPrefix}_move_item"),
+                )
+            }
             DropdownMenuItem(
-                text = { Text("ویرایش") },
+                text = { Text("✏️ ویرایش") },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Filled.Edit,
+                        imageVector = IconsaxVectors.Edit2,
                         contentDescription = null,
+                        modifier = Modifier.size(19.dp),
                     )
                 },
                 onClick = {
@@ -333,15 +402,16 @@ fun OverflowActionMenu(
             DropdownMenuItem(
                 text = {
                     Text(
-                        text = "حذف",
+                        text = "🗑️ حذف",
                         color = MaterialTheme.colorScheme.error,
                     )
                 },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Filled.Delete,
+                        imageVector = IconsaxVectors.Trash,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(19.dp),
                     )
                 },
                 onClick = {
@@ -516,13 +586,55 @@ fun PalletFormDialog(
     initialName: String = "",
     initialCartonCount: Int = 0,
     initialItemCount: Int = 0,
+    rowLevelCount: Int = 0,
+    rowBayCount: Int = 0,
+    initialShelfLevel: Int = 0,
+    initialShelfSide: String = "",
+    initialShelfPosition: Int = 0,
     confirmLabel: String = "ذخیره",
     onDismiss: () -> Unit,
-    onConfirm: (name: String, cartonCount: Int, itemCount: Int, onResult: (String?) -> Unit) -> Unit,
+    onConfirm: (
+        name: String,
+        cartonCount: Int,
+        itemCount: Int,
+        shelfLevel: Int,
+        shelfSide: String,
+        shelfPosition: Int,
+        onResult: (String?) -> Unit,
+    ) -> Unit,
 ) {
+    val effectiveBays = if (rowLevelCount > 0) (if (rowBayCount > 0) rowBayCount else 7).coerceIn(1, 30) else 0
     var name by remember { mutableStateOf(initialName) }
     var cartonCount by remember { mutableStateOf(initialCartonCount) }
     var itemCount by remember { mutableStateOf(initialItemCount) }
+    var shelfLevel by remember {
+        mutableStateOf(
+            if (rowLevelCount > 0) {
+                if (initialShelfLevel in 1..rowLevelCount) initialShelfLevel else 1
+            } else {
+                0
+            },
+        )
+    }
+    var shelfSide by remember {
+        mutableStateOf(
+            if (rowLevelCount > 0) {
+                ShelfSide.fromCode(initialShelfSide).takeIf { it != ShelfSide.NONE }?.code
+                    ?: ShelfSide.RIGHT.code
+            } else {
+                ""
+            },
+        )
+    }
+    var shelfPosition by remember {
+        mutableStateOf(
+            if (effectiveBays > 0) {
+                if (initialShelfPosition in 1..effectiveBays) initialShelfPosition else 1
+            } else {
+                0
+            },
+        )
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -534,7 +646,12 @@ fun PalletFormDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -554,6 +671,20 @@ fun PalletFormDialog(
                         .testTag("pallet_name_input"),
                 )
 
+                if (rowLevelCount > 0) {
+                    ShelfPositionPickerSection(
+                        levelCount = rowLevelCount,
+                        selectedLevel = shelfLevel,
+                        selectedSide = shelfSide,
+                        onLevelChange = { shelfLevel = it },
+                        onSideChange = { shelfSide = it },
+                        bayCount = effectiveBays,
+                        selectedPosition = shelfPosition,
+                        onPositionChange = { shelfPosition = it },
+                        testTagPrefix = "pallet_form_shelf",
+                    )
+                }
+
                 CountStepperField(
                     label = "تعداد کارتن",
                     value = cartonCount,
@@ -572,7 +703,10 @@ fun PalletFormDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirm(name, cartonCount, itemCount) { err ->
+                    val outLevel = if (rowLevelCount > 0) shelfLevel else 0
+                    val outSide = if (rowLevelCount > 0 && outLevel > 0) shelfSide else ""
+                    val outPos = if (rowLevelCount > 0 && outLevel > 0 && effectiveBays > 0) shelfPosition else 0
+                    onConfirm(name, cartonCount, itemCount, outLevel, outSide, outPos) { err ->
                         if (err != null) {
                             errorMessage = err
                         } else {
@@ -857,7 +991,7 @@ fun TicketPhotoTile(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.Edit,
+                                    imageVector = IconsaxVectors.Edit2,
                                     contentDescription = "ویرایش تیکت",
                                     tint = Color(0xFFFDE68A),
                                     modifier = Modifier.size(16.dp),
@@ -877,7 +1011,7 @@ fun TicketPhotoTile(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.Delete,
+                                    imageVector = IconsaxVectors.Trash,
                                     contentDescription = "حذف تیکت",
                                     tint = Color.White,
                                     modifier = Modifier.size(16.dp),
@@ -894,7 +1028,7 @@ fun TicketPhotoTile(
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color(0xD90F172A)),
+                            colors = listOf(Color.Transparent, Color(0xE60F172A)),
                         ),
                     )
                     .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -902,7 +1036,7 @@ fun TicketPhotoTile(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (photo.note.isNotBlank()) {
                         Text(
-                            text = photo.note,
+                            text = "🏷️ ${photo.note}",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFFDE68A),
@@ -915,7 +1049,7 @@ fun TicketPhotoTile(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.PhotoCamera,
+                            imageVector = IconsaxVectors.Camera,
                             contentDescription = null,
                             tint = Color(0xFFF59E0B),
                             modifier = Modifier.size(13.dp),
@@ -934,11 +1068,12 @@ fun TicketPhotoTile(
     }
 }
 
-enum class TopLevelTab(val label: String, val testTag: String) {
-    WAREHOUSES("انبارها", "nav_tab_warehouses"),
-    MAP("نقشه سوله", "nav_tab_map"),
-    SEARCH("جست‌وجو", "nav_tab_search"),
-    REPORTS("گزارش‌گیری", "nav_tab_reports"),
+enum class TopLevelTab(val label: String, val emoji: String, val testTag: String) {
+    WAREHOUSES("انبارها", "🏭", "nav_tab_warehouses"),
+    GALLERY("گالری", "🖼️", "nav_tab_gallery"),
+    MAP("نقشه سوله", "🗺️", "nav_tab_map"),
+    SEARCH("جست‌وجو", "🔍", "nav_tab_search"),
+    REPORTS("گزارش‌گیری", "📊", "nav_tab_reports"),
 }
 
 @Composable
@@ -947,60 +1082,719 @@ fun AppBottomNavigationBar(
     onSelectTab: (TopLevelTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    NavigationBar(
-        modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
+    val tabs = remember { TopLevelTab.entries }
+    val selectedIndex = selectedTab.ordinal
+    val layoutDirection = LocalLayoutDirection.current
+    val visualIndex = remember(selectedIndex, layoutDirection, tabs.size) {
+        if (layoutDirection == LayoutDirection.Rtl) {
+            (tabs.size - 1 - selectedIndex).toFloat()
+        } else {
+            selectedIndex.toFloat()
+        }
+    }
+    val animatedVisualIndex by animateFloatAsState(
+        targetValue = visualIndex,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "bottom_nav_notch_position",
+    )
+
+    val colorScheme = MaterialTheme.colorScheme
+    val isDarkTheme = colorScheme.background.luminance() < 0.5f
+
+    // Exact app color tokens styled like the floating curved-notch reference bar
+    val barFillColor = if (isDarkTheme) colorScheme.surfaceContainer else colorScheme.surface
+    val barBorderColor = colorScheme.outlineVariant
+    val activeTileColor = if (isDarkTheme) colorScheme.surfaceContainerHigh else colorScheme.secondaryContainer
+    val activeTileBorderColor = if (isDarkTheme) {
+        colorScheme.primary.copy(alpha = 0.28f)
+    } else {
+        colorScheme.secondary.copy(alpha = 0.32f)
+    }
+    val accentColor = if (isDarkTheme) colorScheme.primary else colorScheme.secondary
+    val orbHighlightColor = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFFBBF24)
+    val inactiveTint = colorScheme.onSurfaceVariant
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        NavigationBarItem(
-            selected = selectedTab == TopLevelTab.WAREHOUSES,
-            onClick = { onSelectTab(TopLevelTab.WAREHOUSES) },
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == TopLevelTab.WAREHOUSES) Icons.Filled.Warehouse else Icons.Outlined.Warehouse,
-                    contentDescription = TopLevelTab.WAREHOUSES.label,
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .height(80.dp),
+        ) {
+            // Custom curved-notch floating pill background + glowing orb matching reference silhouette
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val width = size.width
+                val height = size.height
+                val barTop = 10.dp.toPx()
+                val cornerRadius = 26.dp.toPx().coerceAtMost((height - barTop) * 0.48f)
+                val notchHalfWidth = 27.dp.toPx()
+                val notchDepth = 12.dp.toPx()
+                val tabWidth = width / tabs.size.toFloat()
+                val rawCenterX = (animatedVisualIndex + 0.5f) * tabWidth
+                val minCenter = cornerRadius + notchHalfWidth * 0.6f
+                val maxCenter = (width - cornerRadius - notchHalfWidth * 0.6f).coerceAtLeast(minCenter)
+                val cx = rawCenterX.coerceIn(minCenter, maxCenter)
+
+                val notchStart = (cx - notchHalfWidth).coerceAtLeast(cornerRadius)
+                val notchEnd = (cx + notchHalfWidth).coerceAtMost(width - cornerRadius)
+
+                val pillPath = Path().apply {
+                    moveTo(0f, barTop + cornerRadius)
+                    // Top-left corner
+                    quadraticTo(0f, barTop, cornerRadius, barTop)
+                    // Top edge up to concave dip
+                    lineTo(notchStart, barTop)
+                    // Smooth downward concave dip into top border
+                    cubicTo(
+                        cx - notchHalfWidth * 0.46f,
+                        barTop,
+                        cx - notchHalfWidth * 0.42f,
+                        barTop + notchDepth,
+                        cx,
+                        barTop + notchDepth,
+                    )
+                    // Smooth upward concave return to top border
+                    cubicTo(
+                        cx + notchHalfWidth * 0.42f,
+                        barTop + notchDepth,
+                        cx + notchHalfWidth * 0.46f,
+                        barTop,
+                        notchEnd,
+                        barTop,
+                    )
+                    // Remaining top edge to top-right corner
+                    lineTo(width - cornerRadius, barTop)
+                    quadraticTo(width, barTop, width, barTop + cornerRadius)
+                    // Right edge & bottom-right corner
+                    lineTo(width, height - cornerRadius)
+                    quadraticTo(width, height, width - cornerRadius, height)
+                    // Bottom edge & bottom-left corner
+                    lineTo(cornerRadius, height)
+                    quadraticTo(0f, height, 0f, height - cornerRadius)
+                    close()
+                }
+
+                // Soft ambient shadow beneath floating pill
+                drawPath(
+                    path = pillPath,
+                    color = Color.Black.copy(alpha = if (isDarkTheme) 0.34f else 0.09f),
+                    style = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round),
                 )
-            },
-            label = { Text(TopLevelTab.WAREHOUSES.label, maxLines = 1) },
-            modifier = Modifier.testTag(TopLevelTab.WAREHOUSES.testTag),
-        )
-        NavigationBarItem(
-            selected = selectedTab == TopLevelTab.MAP,
-            onClick = { onSelectTab(TopLevelTab.MAP) },
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == TopLevelTab.MAP) Icons.Filled.Map else Icons.Outlined.Map,
-                    contentDescription = TopLevelTab.MAP.label,
+
+                // Pill body fill
+                drawPath(
+                    path = pillPath,
+                    color = barFillColor,
                 )
-            },
-            label = { Text(TopLevelTab.MAP.label, maxLines = 1) },
-            modifier = Modifier.testTag(TopLevelTab.MAP.testTag),
-        )
-        NavigationBarItem(
-            selected = selectedTab == TopLevelTab.SEARCH,
-            onClick = { onSelectTab(TopLevelTab.SEARCH) },
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == TopLevelTab.SEARCH) Icons.Filled.ManageSearch else Icons.Outlined.ManageSearch,
-                    contentDescription = TopLevelTab.SEARCH.label,
+
+                // Crisp hairline border
+                drawPath(
+                    path = pillPath,
+                    color = barBorderColor,
+                    style = Stroke(
+                        width = 1.1.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
                 )
-            },
-            label = { Text(TopLevelTab.SEARCH.label, maxLines = 1) },
-            modifier = Modifier.testTag(TopLevelTab.SEARCH.testTag),
-        )
-        NavigationBarItem(
-            selected = selectedTab == TopLevelTab.REPORTS,
-            onClick = { onSelectTab(TopLevelTab.REPORTS) },
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == TopLevelTab.REPORTS) Icons.Filled.Assessment else Icons.Outlined.Assessment,
-                    contentDescription = TopLevelTab.REPORTS.label,
+
+                // Glowing circular indicator orb seated right inside the top concave notch
+                val orbCenter = Offset(cx, barTop + notchDepth * 0.08f)
+                val orbRadius = 5.6.dp.toPx()
+                val glowRadius = orbRadius * 2.6f
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = if (isDarkTheme) 0.58f else 0.45f),
+                            accentColor.copy(alpha = 0.16f),
+                            Color.Transparent,
+                        ),
+                        center = orbCenter,
+                        radius = glowRadius,
+                    ),
+                    radius = glowRadius,
+                    center = orbCenter,
                 )
-            },
-            label = { Text(TopLevelTab.REPORTS.label, maxLines = 1) },
-            modifier = Modifier.testTag(TopLevelTab.REPORTS.testTag),
+
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(orbHighlightColor, accentColor),
+                        startY = orbCenter.y - orbRadius,
+                        endY = orbCenter.y + orbRadius,
+                    ),
+                    radius = orbRadius,
+                    center = orbCenter,
+                )
+
+                drawCircle(
+                    color = Color.White.copy(alpha = if (isDarkTheme) 0.45f else 0.70f),
+                    radius = orbRadius - 0.5.dp.toPx(),
+                    center = orbCenter,
+                    style = Stroke(width = 0.9.dp.toPx()),
+                )
+            }
+
+            // Tab items row aligned inside the pill body using Iconsax geometric vector icons
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 14.dp, bottom = 6.dp, start = 6.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEach { tab ->
+                    val isSelected = tab == selectedTab
+                    val iconVector = when (tab) {
+                        TopLevelTab.WAREHOUSES -> IconsaxVectors.Warehouse
+                        TopLevelTab.GALLERY -> IconsaxVectors.Gallery
+                        TopLevelTab.MAP -> IconsaxVectors.Map1
+                        TopLevelTab.SEARCH -> IconsaxVectors.SearchStatus
+                        TopLevelTab.REPORTS -> IconsaxVectors.ChartSquare
+                    }
+                    val iconTint by animateColorAsState(
+                        targetValue = if (isSelected) accentColor else inactiveTint,
+                        label = "tab_icon_tint_${tab.name}",
+                    )
+                    val tileBgColor by animateColorAsState(
+                        targetValue = if (isSelected) activeTileColor else Color.Transparent,
+                        label = "tab_tile_bg_${tab.name}",
+                    )
+                    val tileBorderColor by animateColorAsState(
+                        targetValue = if (isSelected) activeTileBorderColor else Color.Transparent,
+                        label = "tab_tile_border_${tab.name}",
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onSelectTab(tab) },
+                            )
+                            .semantics {
+                                role = Role.Tab
+                                selected = isSelected
+                            }
+                            .testTag(tab.testTag),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = tileBgColor,
+                            border = if (isSelected) BorderStroke(1.dp, tileBorderColor) else null,
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .fillMaxSize(),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = iconVector,
+                                    contentDescription = tab.label,
+                                    tint = iconTint,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = tab.label,
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = iconTint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MoveRowDialog(
+    rowName: String,
+    currentWarehouseId: Long,
+    currentWarehouseName: String,
+    warehouses: List<WarehouseSummary>,
+    onDismiss: () -> Unit,
+    onConfirm: (targetWarehouseId: Long, onResult: (String?) -> Unit) -> Unit,
+) {
+    val destinationWarehouses = remember(warehouses, currentWarehouseId) {
+        warehouses.filter { it.id != currentWarehouseId }
+    }
+    var selectedWarehouseId by remember(destinationWarehouses) {
+        mutableStateOf(destinationWarehouses.firstOrNull()?.id)
+    }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "🔄 انتقال ردیف «$rowName»",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "🏭 انبار فعلی: $currentWarehouseName",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (destinationWarehouses.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "⚠️ هیچ انبار دیگری برای انتقال وجود ندارد. ابتدا از صفحه اصلی یک انبار جدید بسازید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "انبار مقصد را انتخاب کنید (همه پالت‌ها، کارتن‌ها و عکس‌ها نیز منتقل می‌شوند):",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+
+                    destinationWarehouses.forEach { wh ->
+                        val isSelected = selectedWarehouseId == wh.id
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    selectedWarehouseId = wh.id
+                                    errorMessage = null
+                                }
+                                .testTag("move_row_target_warehouse_${wh.id}"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = {
+                                        selectedWarehouseId = wh.id
+                                        errorMessage = null
+                                    },
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = IconsaxVectors.Warehouse,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = wh.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "${wh.rowCount.toPersianNumber()} ردیف • ${wh.palletCount.toPersianNumber()} پالت",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val targetId = selectedWarehouseId ?: return@Button
+                    onConfirm(targetId) { err ->
+                        if (err != null) {
+                            errorMessage = err
+                        } else {
+                            onDismiss()
+                        }
+                    }
+                },
+                enabled = selectedWarehouseId != null,
+                modifier = Modifier.testTag("confirm_move_row_button"),
+            ) {
+                Text("انتقال ردیف")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("cancel_move_row_button"),
+            ) {
+                Text("انصراف")
+            }
+        },
+    )
+}
+
+@Composable
+fun MovePalletDialog(
+    palletName: String,
+    currentRowId: Long,
+    currentWarehouseName: String,
+    currentRowName: String,
+    allRows: List<RowReportItem>,
+    currentShelfLevel: Int = 0,
+    currentShelfSide: String = "",
+    currentShelfPosition: Int = 0,
+    onDismiss: () -> Unit,
+    onConfirm: (
+        targetRowId: Long,
+        targetShelfLevel: Int?,
+        targetShelfSide: String?,
+        targetShelfPosition: Int?,
+        onResult: (String?) -> Unit,
+    ) -> Unit,
+) {
+    val currentRowItem = remember(allRows, currentRowId) {
+        allRows.firstOrNull { it.rowId == currentRowId }
+    }
+    // Include current row if it is a multi-level rack so the user can move between floors/bays/sides in the same rack!
+    val destinationRows = remember(allRows, currentRowId, currentRowItem) {
+        val others = allRows.filter { it.rowId != currentRowId }
+        if (currentRowItem != null && currentRowItem.levelCount > 0) {
+            listOf(currentRowItem) + others
+        } else {
+            others
+        }
+    }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedRowId by remember(destinationRows) {
+        mutableStateOf(
+            destinationRows.firstOrNull { it.rowId == currentRowId }?.rowId
+                ?: destinationRows.firstOrNull { it.warehouseName == currentWarehouseName }?.rowId
+                ?: destinationRows.firstOrNull()?.rowId,
         )
     }
+    val selectedRow = remember(destinationRows, selectedRowId) {
+        destinationRows.firstOrNull { it.rowId == selectedRowId }
+    }
+    val selectedRowBays = remember(selectedRow) {
+        if (selectedRow != null && selectedRow.levelCount > 0) {
+            (if (selectedRow.bayCount > 0) selectedRow.bayCount else 7).coerceIn(1, 30)
+        } else {
+            0
+        }
+    }
+    var targetShelfLevel by remember(selectedRowId, selectedRow?.levelCount) {
+        val maxLevels = selectedRow?.levelCount ?: 0
+        mutableStateOf(
+            if (maxLevels > 0) {
+                if (currentShelfLevel in 1..maxLevels) currentShelfLevel else 1
+            } else {
+                0
+            },
+        )
+    }
+    var targetShelfSide by remember(selectedRowId, selectedRow?.levelCount) {
+        val maxLevels = selectedRow?.levelCount ?: 0
+        mutableStateOf(
+            if (maxLevels > 0) {
+                ShelfSide.fromCode(currentShelfSide).takeIf { it != ShelfSide.NONE }?.code
+                    ?: ShelfSide.RIGHT.code
+            } else {
+                ""
+            },
+        )
+    }
+    var targetShelfPosition by remember(selectedRowId, selectedRowBays) {
+        mutableStateOf(
+            if (selectedRowBays > 0) {
+                if (currentShelfPosition in 1..selectedRowBays) currentShelfPosition else 1
+            } else {
+                0
+            },
+        )
+    }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val filteredRows = remember(destinationRows, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) destinationRows
+        else destinationRows.filter {
+            it.rowName.contains(q, ignoreCase = true) ||
+                it.warehouseName.contains(q, ignoreCase = true)
+        }
+    }
+
+    val currentShelfLabel = remember(currentShelfLevel, currentShelfSide, currentShelfPosition) {
+        ShelfPositionFormatter.formatFull(currentShelfLevel, currentShelfSide, currentShelfPosition)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "🔄 جابجایی پالت «$palletName»",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = buildString {
+                        append("📍 مکان فعلی: $currentWarehouseName ← $currentRowName")
+                        if (currentShelfLabel.isNotEmpty()) {
+                            append(" ($currentShelfLabel)")
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (destinationRows.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "⚠️ ردیف یا قفسه دیگری برای انتقال این پالت وجود ندارد. ابتدا یک ردیف جدید بسازید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                } else {
+                    if (destinationRows.size > 4) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("🔍 جست‌وجوی ردیف، قفسه یا انبار مقصد…") },
+                            leadingIcon = { Icon(IconsaxVectors.SearchStatus, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("move_pallet_search_input"),
+                        )
+                    }
+
+                    Text(
+                        text = "ردیف یا قفسه مقصد را انتخاب کنید (کارتن‌ها و عکس‌ها نیز منتقل می‌شوند):",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (filteredRows.isEmpty()) {
+                            Text(
+                                text = "ردیف یا قفسه‌ای با این عبارت یافت نشد.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        } else {
+                            filteredRows.forEach { row ->
+                                val isSelected = selectedRowId == row.rowId
+                                val isSameRack = row.rowId == currentRowId
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            selectedRowId = row.rowId
+                                            errorMessage = null
+                                        }
+                                        .testTag("move_pallet_target_row_${row.rowId}"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = isSelected,
+                                            onClick = {
+                                                selectedRowId = row.rowId
+                                                errorMessage = null
+                                            },
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = IconsaxVectors.RowVertical,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isSameRack) "${row.rowName} (همین قفسه)" else row.rowName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            val rackSuffix = if (row.levelCount > 0) {
+                                                val bays = if (row.bayCount > 0) row.bayCount else 7
+                                                "  •  🏗️ ${row.levelCount.toPersianNumber()} طبقه × ${bays.toPersianNumber()} جایگاه"
+                                            } else {
+                                                ""
+                                            }
+                                            Text(
+                                                text = "${row.warehouseName}  •  ${row.palletCount.toPersianNumber()} پالت$rackSuffix",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (selectedRow != null && selectedRow.levelCount > 0) {
+                        ShelfPositionPickerSection(
+                            levelCount = selectedRow.levelCount,
+                            selectedLevel = targetShelfLevel,
+                            selectedSide = targetShelfSide,
+                            onLevelChange = {
+                                targetShelfLevel = it
+                                errorMessage = null
+                            },
+                            onSideChange = {
+                                targetShelfSide = it
+                                errorMessage = null
+                            },
+                            bayCount = selectedRowBays,
+                            selectedPosition = targetShelfPosition,
+                            onPositionChange = {
+                                targetShelfPosition = it
+                                errorMessage = null
+                            },
+                            testTagPrefix = "move_pallet_shelf",
+                        )
+                    }
+                }
+
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val targetId = selectedRowId ?: return@Button
+                    val isRackedTarget = (selectedRow?.levelCount ?: 0) > 0
+                    val outLevel = if (isRackedTarget) targetShelfLevel else 0
+                    val outSide = if (isRackedTarget && outLevel > 0) targetShelfSide else ""
+                    val outPos = if (isRackedTarget && outLevel > 0 && selectedRowBays > 0) targetShelfPosition else 0
+                    onConfirm(targetId, outLevel, outSide, outPos) { err ->
+                        if (err != null) {
+                            errorMessage = err
+                        } else {
+                            onDismiss()
+                        }
+                    }
+                },
+                enabled = selectedRowId != null,
+                modifier = Modifier.testTag("confirm_move_pallet_button"),
+            ) {
+                Text("انتقال پالت")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("cancel_move_pallet_button"),
+            ) {
+                Text("انصراف")
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

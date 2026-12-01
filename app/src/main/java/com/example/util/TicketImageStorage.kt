@@ -17,6 +17,7 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.data.local.ShelfPositionFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -33,6 +34,9 @@ data class WatermarkInfo(
     val cartonCount: Int = 0,
     val itemCount: Int = 0,
     val jalaliDateTime: String,
+    val shelfLevel: Int = 0,
+    val shelfSide: String = "",
+    val shelfPosition: Int = 0,
 )
 
 data class SavedTicketImage(
@@ -226,10 +230,14 @@ class TicketImageStorage(
         val marginEdge = (20f * baseScale).coerceIn(12f, 36f)
         val cornerRadius = (16f * baseScale).coerceIn(10f, 28f)
 
+        val shelfTag = ShelfPositionFormatter.formatCompact(info.shelfLevel, info.shelfSide, info.shelfPosition)
         val locationLine = buildString {
             append("انبار: ${info.warehouseName}")
             append("  |  ")
-            append("ردیف: ${info.rowName}")
+            append(if (shelfTag.isNotEmpty()) "قفسه: ${info.rowName}" else "ردیف: ${info.rowName}")
+            if (shelfTag.isNotEmpty()) {
+                append(" ($shelfTag)")
+            }
             append("  |  ")
             append("پالت: ${info.palletName}")
             if (!info.cartonName.isNullOrBlank()) {

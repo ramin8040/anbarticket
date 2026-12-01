@@ -39,6 +39,21 @@ object PersianUtils {
         return cleaned.toIntOrNull()?.coerceAtLeast(0) ?: 0
     }
 
+    fun formatReadableSize(bytes: Long): String {
+        val safeBytes = bytes.coerceAtLeast(0L)
+        return when {
+            safeBytes < 1024L -> "${toPersianDigits(safeBytes.toString())} بایت"
+            safeBytes < 1024L * 1024L -> {
+                val kb = safeBytes / 1024.0
+                "${toPersianDigits(String.format(Locale.US, "%.1f", kb))} کیلوبایت"
+            }
+            else -> {
+                val mb = safeBytes / (1024.0 * 1024.0)
+                "${toPersianDigits(String.format(Locale.US, "%.1f", mb))} مگابایت"
+            }
+        }
+    }
+
     /**
      * Accurate Gregorian to Jalali (Solar Hijri / Shamsi) date conversion.
      * Returns triple of (jy, jm, jd).

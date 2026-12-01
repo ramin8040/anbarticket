@@ -99,6 +99,7 @@ import com.example.data.local.GlobalStats
 import com.example.data.local.LastBackupStatus
 import com.example.ui.components.StatBadge
 import com.example.ui.components.ThemeToggleButton
+import com.example.ui.icons.IconsaxVectors
 import com.example.util.PersianUtils
 import com.example.util.PersianUtils.toPersianNumber
 
@@ -160,12 +161,12 @@ fun CloudBackupScreen(
                 title = {
                     Column {
                         Text(
-                            text = "مدیریت بکاپ‌ها و بازیابی",
+                            text = "☁️ مدیریت بکاپ‌ها و بازیابی",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "بکاپ کامل فایلی (ZIP با عکس‌ها) + فضای ابری آروان",
+                            text = "📦 بکاپ کامل فایلی (ZIP با عکس‌ها) + فضای ابری آروان",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -377,7 +378,7 @@ private fun LocalZipBackupManagementCard(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Filled.Archive,
+                            imageVector = IconsaxVectors.ArchiveBox,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(24.dp),
@@ -386,7 +387,7 @@ private fun LocalZipBackupManagementCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "بکاپ کامل فایلی همراه با عکس‌ها (ZIP)",
+                        text = "🗜️ بکاپ کامل فایلی همراه با عکس‌ها (ZIP)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -473,7 +474,7 @@ private fun LocalZipBackupManagementCard(
                         .weight(1f)
                         .testTag("local_backup_restore_pick_button"),
                 ) {
-                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(IconsaxVectors.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "انتخاب فایل از حافظه",
@@ -925,7 +926,7 @@ private fun CloudCoverageCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "پوشش پشتیبان‌گیری داده‌ها و تصاویر",
+                text = "📊 پوشش پشتیبان‌گیری داده‌ها و تصاویر",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -936,21 +937,21 @@ private fun CloudCoverageCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatBadge(
-                    label = "کل تیکت‌ها",
+                    label = "📸 کل تیکت‌ها",
                     value = globalStats.totalPhotos,
-                    icon = Icons.Filled.PhotoLibrary,
+                    icon = IconsaxVectors.Gallery,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "در ابر",
+                    label = "☁️ در ابر",
                     value = syncedPhotoCount,
-                    icon = Icons.Filled.CloudDone,
+                    icon = IconsaxVectors.CloudConnection,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "در انتظار",
+                    label = "⏳ در انتظار",
                     value = pendingPhotoCount,
                     icon = Icons.Filled.CloudUpload,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -964,21 +965,21 @@ private fun CloudCoverageCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatBadge(
-                    label = "انبار",
+                    label = "🏭 انبار",
                     value = globalStats.warehouseCount,
-                    icon = Icons.Filled.Warehouse,
+                    icon = IconsaxVectors.Warehouse,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "پالت",
+                    label = "📦 پالت",
                     value = globalStats.palletCount,
-                    icon = Icons.Filled.Inventory,
+                    icon = IconsaxVectors.Box3D,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "کارتن",
+                    label = "🗃️ کارتن",
                     value = globalStats.totalCartons,
-                    icon = Icons.Filled.Inventory2,
+                    icon = IconsaxVectors.Box3D,
                     modifier = Modifier.weight(1f),
                 )
             }

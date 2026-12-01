@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Rect
 import com.example.data.local.CartonEntity
 import com.example.data.local.PalletEntity
 import com.example.data.local.RowReportItem
+import com.example.data.local.ShelfSide
 import com.example.data.local.TicketDetailItem
 import com.example.data.local.WarehouseSummary
 import com.example.util.PersianUtils
@@ -39,6 +40,9 @@ data class MapPalletNode(
     val stackTiers: Int,
     val rowIndex: Int,
     val slotIndex: Int,
+    val shelfLevel: Int = 0,
+    val shelfSide: String = "",
+    val shelfPosition: Int = 0,
 )
 
 data class MapRowNode(
@@ -50,6 +54,8 @@ data class MapRowNode(
     val totalCartons: Int,
     val totalItems: Int,
     val totalTickets: Int,
+    val levelCount: Int = 0,
+    val bayCount: Int = 0,
 )
 
 data class WarehouseHallMapData(
@@ -61,6 +67,8 @@ data class WarehouseHallMapData(
     val totalItems: Int,
     val totalTickets: Int,
     val maxPalletsInRow: Int,
+    val hasRacks: Boolean = false,
+    val maxLevels: Int = 0,
 )
 
 sealed interface MapSelection {
@@ -174,6 +182,9 @@ object WarehouseMapBuilder {
                         stackTiers = stackTiers,
                         rowIndex = rowIdx,
                         slotIndex = slotIdx,
+                        shelfLevel = pallet.shelfLevel,
+                        shelfSide = pallet.shelfSide,
+                        shelfPosition = pallet.shelfPosition,
                     )
                 }
 
@@ -186,8 +197,15 @@ object WarehouseMapBuilder {
                     totalCartons = palletNodes.sumOf { it.effectiveCartonCount },
                     totalItems = palletNodes.sumOf { it.effectiveItemCount },
                     totalTickets = palletNodes.sumOf { it.ticketCount },
+                    levelCount = rowItem.levelCount,
+                    bayCount = rowItem.bayCount,
                 )
             }
+
+            val computedMaxLevels = max(
+                if (warehouse.hasRacks) warehouse.defaultShelfLevels else 0,
+                rowNodes.maxOfOrNull { it.levelCount } ?: 0,
+            )
 
             WarehouseHallMapData(
                 warehouseId = warehouse.id,
@@ -198,6 +216,8 @@ object WarehouseMapBuilder {
                 totalItems = rowNodes.sumOf { it.totalItems },
                 totalTickets = rowNodes.sumOf { it.totalTickets },
                 maxPalletsInRow = rowNodes.maxOfOrNull { it.pallets.size } ?: 0,
+                hasRacks = warehouse.hasRacks || rowNodes.any { it.levelCount > 0 },
+                maxLevels = computedMaxLevels,
             )
         }
     }
@@ -222,6 +242,12 @@ object WarehouseMapGeometry {
     const val PALLET_BASE_HEIGHT = 0.14f
     const val TIER_HEIGHT = 0.26f
 
+    // Multi-level warehouse rack dimensions (Left + Right sides per level)
+    const val RACK_BAY_WIDTH = 2.18f
+    const val RACK_PALLET_WIDTH = 0.88f
+    const val RACK_SIDE_GAP_X = 0.16f
+    const val RACK_LEVEL_HEIGHT = 1.15f
+
     private val ISO_ANGLE_RAD = Math.toRadians(30.0)
     val ISO_COS: Float = cos(ISO_ANGLE_RAD).toFloat()
     val ISO_SIN: Float = sin(ISO_ANGLE_RAD).toFloat()
@@ -233,6 +259,7 @@ object WarehouseMapGeometry {
         val maxSlots: Int,
         val rowRects: List<RowWorldBounds>,
         val palletRects: List<PalletWorldBounds>,
+        val rackHeightZ: Float = 0f,
     )
 
     data class RowWorldBounds(
@@ -252,24 +279,121 @@ object WarehouseMapGeometry {
         val yStart: Float,
         val yEnd: Float,
         val totalHeightZ: Float,
+        val zBase: Float = 0f,
     ) {
         val centerX: Float get() = (xStart + xEnd) * 0.5f
         val centerY: Float get() = (yStart + yEnd) * 0.5f
+        val zTop: Float get() = zBase + totalHeightZ
     }
 
-    fun computeHallLayout(data: WarehouseHallMapData): HallWorldLayout {
-        val effectiveRows = max(data.rows.size, 1)
-        val effectiveSlots = max(data.maxPalletsInRow, 2)
-
-        val rowPitchX = ROW_BAY_WIDTH + AISLE_WIDTH
+    fun computeHallLayout(
+        data: WarehouseHallMapData,
+        filterLevel: Int? = null,
+    ): HallWorldLayout {
+        val hasAnyRack = data.rows.any { it.levelCount > 0 }
         val slotPitchY = PALLET_DEPTH + SLOT_GAP_Y
 
-        val contentWidth = if (data.rows.isEmpty()) {
-            ROW_BAY_WIDTH * 2f + AISLE_WIDTH
-        } else {
-            effectiveRows * ROW_BAY_WIDTH + (effectiveRows - 1) * AISLE_WIDTH
+        if (!hasAnyRack) {
+            val effectiveRows = max(data.rows.size, 1)
+            val effectiveSlots = max(data.maxPalletsInRow, 2)
+            val rowPitchX = ROW_BAY_WIDTH + AISLE_WIDTH
+
+            val contentWidth = if (data.rows.isEmpty()) {
+                ROW_BAY_WIDTH * 2f + AISLE_WIDTH
+            } else {
+                effectiveRows * ROW_BAY_WIDTH + (effectiveRows - 1) * AISLE_WIDTH
+            }
+            val contentDepth = effectiveSlots * PALLET_DEPTH + (effectiveSlots - 1) * SLOT_GAP_Y
+
+            val hallWidth = contentWidth + HALL_MARGIN_X * 2f
+            val hallDepth = contentDepth + HALL_MARGIN_BACK_Y + HALL_MARGIN_FRONT_Y
+
+            val rowRects = mutableListOf<RowWorldBounds>()
+            val palletRects = mutableListOf<PalletWorldBounds>()
+
+            data.rows.forEachIndexed { rIdx, row ->
+                val bayXStart = HALL_MARGIN_X + rIdx * rowPitchX
+                val bayXEnd = bayXStart + ROW_BAY_WIDTH
+                val bayYStart = HALL_MARGIN_BACK_Y
+                val bayYEnd = HALL_MARGIN_BACK_Y + contentDepth
+
+                rowRects.add(
+                    RowWorldBounds(
+                        row = row,
+                        xStart = bayXStart,
+                        xEnd = bayXEnd,
+                        yStart = bayYStart,
+                        yEnd = bayYEnd,
+                    ),
+                )
+
+                val palletOffsetX = (ROW_BAY_WIDTH - PALLET_WIDTH) * 0.5f
+                row.pallets.forEachIndexed { sIdx, pallet ->
+                    val pxStart = bayXStart + palletOffsetX
+                    val pxEnd = pxStart + PALLET_WIDTH
+                    val pyStart = HALL_MARGIN_BACK_Y + sIdx * slotPitchY
+                    val pyEnd = pyStart + PALLET_DEPTH
+                    val heightZ = PALLET_BASE_HEIGHT + pallet.stackTiers * TIER_HEIGHT
+                    palletRects.add(
+                        PalletWorldBounds(
+                            pallet = pallet,
+                            xStart = pxStart,
+                            xEnd = pxEnd,
+                            yStart = pyStart,
+                            yEnd = pyEnd,
+                            totalHeightZ = heightZ,
+                            zBase = 0f,
+                        ),
+                    )
+                }
+            }
+
+            return HallWorldLayout(
+                hallWidth = hallWidth,
+                hallDepth = hallDepth,
+                rowCount = data.rows.size,
+                maxSlots = data.maxPalletsInRow,
+                rowRects = rowRects,
+                palletRects = palletRects,
+                rackHeightZ = 0f,
+            )
         }
-        val contentDepth = effectiveSlots * PALLET_DEPTH + (effectiveSlots - 1) * SLOT_GAP_Y
+
+        // Multi-level racked hall layout (supports mixed standard + racked rows)
+        val rowWidths = data.rows.map { if (it.levelCount > 0) RACK_BAY_WIDTH else ROW_BAY_WIDTH }
+        val maxRackLevels = data.rows.maxOfOrNull { it.levelCount } ?: 0
+        val rackHeightZ = if (maxRackLevels > 0) maxRackLevels * RACK_LEVEL_HEIGHT + 0.12f else 0f
+
+        // Compute required depth slots across both standard rows and racked rows (respecting explicit bayCount)
+        var maxDepthSlots = 2
+        val rowDepthSlots = data.rows.map { row ->
+            if (row.levelCount > 0) {
+                val configuredBays = (if (row.bayCount > 0) row.bayCount else 7).coerceIn(1, 30)
+                val grouped = row.pallets.groupBy { p ->
+                    val lvl = p.shelfLevel.coerceIn(1, row.levelCount)
+                    val side = ShelfSide.fromCode(p.shelfSide).let {
+                        if (it == ShelfSide.NONE) ShelfSide.RIGHT else it
+                    }
+                    lvl to side
+                }
+                val deepestGroup = grouped.values.maxOfOrNull { it.size } ?: 0
+                val maxExplicitPos = row.pallets.maxOfOrNull { it.shelfPosition } ?: 0
+                val rowSlots = max(configuredBays, max(deepestGroup, maxExplicitPos))
+                maxDepthSlots = max(maxDepthSlots, rowSlots)
+                rowSlots
+            } else {
+                val rowSlots = max(row.pallets.size, 2)
+                maxDepthSlots = max(maxDepthSlots, rowSlots)
+                rowSlots
+            }
+        }
+
+        val contentWidth = if (rowWidths.isEmpty()) {
+            RACK_BAY_WIDTH * 2f + AISLE_WIDTH
+        } else {
+            rowWidths.sum() + (rowWidths.size - 1) * AISLE_WIDTH
+        }
+        val contentDepth = maxDepthSlots * PALLET_DEPTH + (maxDepthSlots - 1) * SLOT_GAP_Y
 
         val hallWidth = contentWidth + HALL_MARGIN_X * 2f
         val hallDepth = contentDepth + HALL_MARGIN_BACK_Y + HALL_MARGIN_FRONT_Y
@@ -277,11 +401,19 @@ object WarehouseMapGeometry {
         val rowRects = mutableListOf<RowWorldBounds>()
         val palletRects = mutableListOf<PalletWorldBounds>()
 
-        data.rows.forEachIndexed { rIdx, row ->
-            val bayXStart = HALL_MARGIN_X + rIdx * rowPitchX
-            val bayXEnd = bayXStart + ROW_BAY_WIDTH
+        var cursorX = HALL_MARGIN_X
+        data.rows.forEachIndexed { idx, row ->
+            val bayWidth = rowWidths[idx]
+            val bayXStart = cursorX
+            val bayXEnd = bayXStart + bayWidth
             val bayYStart = HALL_MARGIN_BACK_Y
-            val bayYEnd = HALL_MARGIN_BACK_Y + contentDepth
+            val thisRowSlots = rowDepthSlots[idx]
+            val thisRowDepth = if (row.levelCount > 0) {
+                thisRowSlots * PALLET_DEPTH + (thisRowSlots - 1) * SLOT_GAP_Y
+            } else {
+                contentDepth
+            }
+            val bayYEnd = HALL_MARGIN_BACK_Y + thisRowDepth
 
             rowRects.add(
                 RowWorldBounds(
@@ -293,33 +425,107 @@ object WarehouseMapGeometry {
                 ),
             )
 
-            val palletOffsetX = (ROW_BAY_WIDTH - PALLET_WIDTH) * 0.5f
-            row.pallets.forEachIndexed { sIdx, pallet ->
-                val pxStart = bayXStart + palletOffsetX
-                val pxEnd = pxStart + PALLET_WIDTH
-                val pyStart = HALL_MARGIN_BACK_Y + sIdx * slotPitchY
-                val pyEnd = pyStart + PALLET_DEPTH
-                val heightZ = PALLET_BASE_HEIGHT + pallet.stackTiers * TIER_HEIGHT
-                palletRects.add(
-                    PalletWorldBounds(
-                        pallet = pallet,
-                        xStart = pxStart,
-                        xEnd = pxEnd,
-                        yStart = pyStart,
-                        yEnd = pyEnd,
-                        totalHeightZ = heightZ,
-                    ),
-                )
+            if (row.levelCount > 0) {
+                val sideMargin = (RACK_BAY_WIDTH - (RACK_PALLET_WIDTH * 2f + RACK_SIDE_GAP_X)) * 0.5f
+                val leftXStart = bayXStart + sideMargin
+                val rightXStart = leftXStart + RACK_PALLET_WIDTH + RACK_SIDE_GAP_X
+                val effectiveBays = thisRowSlots.coerceAtLeast(1)
+
+                val grouped = row.pallets.groupBy { p ->
+                    val lvl = if (p.shelfLevel in 1..row.levelCount) p.shelfLevel else 1
+                    val side = ShelfSide.fromCode(p.shelfSide).let {
+                        if (it == ShelfSide.NONE) ShelfSide.RIGHT else it
+                    }
+                    lvl to side
+                }
+
+                grouped.forEach { (key, slotPallets) ->
+                    val (lvl, side) = key
+                    if (filterLevel != null && lvl != filterLevel) return@forEach
+
+                    val pxStart = if (side == ShelfSide.LEFT) leftXStart else rightXStart
+                    val pxEnd = pxStart + RACK_PALLET_WIDTH
+                    val zBase = (lvl - 1) * RACK_LEVEL_HEIGHT
+
+                    // Place pallets with explicit shelfPosition at their exact bay index,
+                    // and distribute legacy pallets (shelfPosition == 0) into remaining free bays.
+                    val explicitPallets = slotPallets.filter { it.shelfPosition in 1..effectiveBays }
+                    val legacyPallets = slotPallets.filter { it.shelfPosition !in 1..effectiveBays }
+                    val occupiedBays = explicitPallets.map { it.shelfPosition - 1 }.toMutableSet()
+
+                    for (pallet in explicitPallets) {
+                        val depthIdx = pallet.shelfPosition - 1
+                        val pyStart = HALL_MARGIN_BACK_Y + depthIdx * slotPitchY
+                        val pyEnd = pyStart + PALLET_DEPTH
+                        val heightZ = PALLET_BASE_HEIGHT + pallet.stackTiers * TIER_HEIGHT
+                        palletRects.add(
+                            PalletWorldBounds(
+                                pallet = pallet,
+                                xStart = pxStart,
+                                xEnd = pxEnd,
+                                yStart = pyStart,
+                                yEnd = pyEnd,
+                                totalHeightZ = heightZ,
+                                zBase = zBase,
+                            ),
+                        )
+                    }
+
+                    var nextFreeIdx = 0
+                    for (pallet in legacyPallets) {
+                        while (occupiedBays.contains(nextFreeIdx)) {
+                            nextFreeIdx++
+                        }
+                        occupiedBays.add(nextFreeIdx)
+                        val pyStart = HALL_MARGIN_BACK_Y + nextFreeIdx * slotPitchY
+                        val pyEnd = pyStart + PALLET_DEPTH
+                        val heightZ = PALLET_BASE_HEIGHT + pallet.stackTiers * TIER_HEIGHT
+                        palletRects.add(
+                            PalletWorldBounds(
+                                pallet = pallet,
+                                xStart = pxStart,
+                                xEnd = pxEnd,
+                                yStart = pyStart,
+                                yEnd = pyEnd,
+                                totalHeightZ = heightZ,
+                                zBase = zBase,
+                            ),
+                        )
+                    }
+                }
+            } else {
+                val palletOffsetX = (ROW_BAY_WIDTH - PALLET_WIDTH) * 0.5f
+                row.pallets.forEachIndexed { sIdx, pallet ->
+                    val pxStart = bayXStart + palletOffsetX
+                    val pxEnd = pxStart + PALLET_WIDTH
+                    val pyStart = HALL_MARGIN_BACK_Y + sIdx * slotPitchY
+                    val pyEnd = pyStart + PALLET_DEPTH
+                    val heightZ = PALLET_BASE_HEIGHT + pallet.stackTiers * TIER_HEIGHT
+                    palletRects.add(
+                        PalletWorldBounds(
+                            pallet = pallet,
+                            xStart = pxStart,
+                            xEnd = pxEnd,
+                            yStart = pyStart,
+                            yEnd = pyEnd,
+                            totalHeightZ = heightZ,
+                            zBase = 0f,
+                        ),
+                    )
+                }
             }
+
+            cursorX = bayXEnd + AISLE_WIDTH
         }
 
         return HallWorldLayout(
             hallWidth = hallWidth,
             hallDepth = hallDepth,
             rowCount = data.rows.size,
-            maxSlots = data.maxPalletsInRow,
+            maxSlots = maxDepthSlots,
             rowRects = rowRects,
             palletRects = palletRects,
+            rackHeightZ = rackHeightZ,
         )
     }
 
@@ -333,13 +539,14 @@ object WarehouseMapGeometry {
     }
 
     /**
-     * Computes bounding box of the isometric hall (including walls and floor slab) in raw iso space.
+     * Computes bounding box of the isometric hall (including walls, racks, and floor slab) in raw iso space.
      */
     fun computeIsoRawBounds(layout: HallWorldLayout): Rect {
+        val effectiveWallH = max(HALL_WALL_HEIGHT, layout.rackHeightZ + 0.35f)
         val corners = listOf(
-            projectIsoRaw(0f, 0f, HALL_WALL_HEIGHT + 0.55f),
-            projectIsoRaw(layout.hallWidth, 0f, HALL_WALL_HEIGHT + 0.35f),
-            projectIsoRaw(0f, layout.hallDepth, HALL_WALL_HEIGHT + 0.35f),
+            projectIsoRaw(0f, 0f, effectiveWallH + 0.55f),
+            projectIsoRaw(layout.hallWidth, 0f, effectiveWallH + 0.35f),
+            projectIsoRaw(0f, layout.hallDepth, effectiveWallH + 0.35f),
             projectIsoRaw(layout.hallWidth, layout.hallDepth, -0.35f),
             projectIsoRaw(layout.hallWidth, 0f, -0.25f),
             projectIsoRaw(0f, layout.hallDepth, -0.25f),
@@ -401,7 +608,7 @@ object WarehouseMapGeometry {
     }
 
     /**
-     * Performs exact tap hit-testing in 2D top-down mode.
+     * Performs exact tap hit-testing in 2D top-down mode (highest shelf level first).
      */
     fun hitTestTopDown(
         tapScreen: Offset,
@@ -409,7 +616,8 @@ object WarehouseMapGeometry {
         transform: ViewportTransform,
     ): MapSelection? {
         val worldPt = transform.screenToRaw(tapScreen)
-        for (pb in layout.palletRects) {
+        val topFirst = layout.palletRects.sortedByDescending { it.zBase }
+        for (pb in topFirst) {
             if (worldPt.x in pb.xStart..pb.xEnd && worldPt.y in pb.yStart..pb.yEnd) {
                 return MapSelection.Pallet(pb.pallet)
             }
@@ -424,7 +632,7 @@ object WarehouseMapGeometry {
 
     /**
      * Performs exact tap hit-testing in 3D isometric mode by checking visible prism faces
-     * in reverse Painter's order (front-most pallet first).
+     * in reverse Painter's order (front-most & topmost pallet first).
      */
     fun hitTestIsometric(
         tapScreen: Offset,
@@ -433,13 +641,15 @@ object WarehouseMapGeometry {
     ): MapSelection? {
         val rawPt = transform.screenToRaw(tapScreen)
 
-        // Reverse Painter's order: highest (rowIndex + slotIndex) is closest to viewer
-        val frontToBack = layout.palletRects.sortedByDescending {
-            it.pallet.rowIndex + it.pallet.slotIndex
-        }
+        val frontToBack = layout.palletRects.sortedWith(
+            compareByDescending<PalletWorldBounds> { it.pallet.rowIndex }
+                .thenByDescending { it.zBase }
+                .thenByDescending { it.centerX + it.centerY },
+        )
 
         for (pb in frontToBack) {
-            val zTop = pb.totalHeightZ
+            val zBottom = pb.zBase
+            val zTop = pb.zTop
             val topFace = listOf(
                 projectIsoRaw(pb.xStart, pb.yStart, zTop),
                 projectIsoRaw(pb.xEnd, pb.yStart, zTop),
@@ -449,14 +659,14 @@ object WarehouseMapGeometry {
             val leftFrontFace = listOf(
                 projectIsoRaw(pb.xStart, pb.yEnd, zTop),
                 projectIsoRaw(pb.xEnd, pb.yEnd, zTop),
-                projectIsoRaw(pb.xEnd, pb.yEnd, 0f),
-                projectIsoRaw(pb.xStart, pb.yEnd, 0f),
+                projectIsoRaw(pb.xEnd, pb.yEnd, zBottom),
+                projectIsoRaw(pb.xStart, pb.yEnd, zBottom),
             )
             val rightFrontFace = listOf(
                 projectIsoRaw(pb.xEnd, pb.yStart, zTop),
                 projectIsoRaw(pb.xEnd, pb.yEnd, zTop),
-                projectIsoRaw(pb.xEnd, pb.yEnd, 0f),
-                projectIsoRaw(pb.xEnd, pb.yStart, 0f),
+                projectIsoRaw(pb.xEnd, pb.yEnd, zBottom),
+                projectIsoRaw(pb.xEnd, pb.yStart, zBottom),
             )
 
             if (isPointInPolygon(rawPt, topFace) ||

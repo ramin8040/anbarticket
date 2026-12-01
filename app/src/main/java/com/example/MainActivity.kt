@@ -18,6 +18,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.local.ShelfPositionFormatter
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.TopLevelTab
 import com.example.ui.screens.AdvancedSearchScreen
 import com.example.ui.screens.CartonDetailScreen
@@ -28,6 +30,7 @@ import com.example.ui.screens.PhotoViewerScreen
 import com.example.ui.screens.RapidCameraScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.RowListScreen
+import com.example.ui.screens.TicketGalleryScreen
 import com.example.ui.screens.WarehouseListScreen
 import com.example.ui.screens.WarehouseMapScreen
 import com.example.ui.theme.AnbarTicketTheme
@@ -37,6 +40,9 @@ import com.example.util.PersianUtils
 private object Routes {
     const val WAREHOUSES = "warehouses"
     const val CLOUD_BACKUP = "cloud_backup"
+    const val GALLERY = "gallery"
+    const val GALLERY_WAREHOUSE = "gallery/warehouse/{warehouseId}"
+    const val GALLERY_ROW = "gallery/row/{warehouseId}/{rowId}"
     const val MAP = "map"
     const val MAP_WAREHOUSE = "map/{warehouseId}"
     const val SEARCH = "search"
@@ -49,8 +55,11 @@ private object Routes {
     const val CAMERA_CARTON = "camera_carton/{palletId}/{cartonId}"
     const val VIEWER_PALLET = "viewer_pallet/{palletId}/{initialIndex}"
     const val VIEWER_CARTON = "viewer_carton/{cartonId}/{initialIndex}"
+    const val VIEWER_SESSION = "viewer_session"
     const val VIEWER_SINGLE = "viewer_single/{photoId}"
 
+    fun galleryWarehouse(warehouseId: Long) = "gallery/warehouse/$warehouseId"
+    fun galleryRow(warehouseId: Long, rowId: Long) = "gallery/row/$warehouseId/$rowId"
     fun mapWarehouse(warehouseId: Long) = "map/$warehouseId"
     fun rows(warehouseId: Long) = "rows/$warehouseId"
     fun pallets(rowId: Long) = "pallets/$rowId"
@@ -120,6 +129,10 @@ private fun AnbarTicketNavApp(
     val isTestingCloudConnection by viewModel.isTestingCloudConnection.collectAsStateWithLifecycle()
     val isImportingGallery by viewModel.isImportingGallery.collectAsStateWithLifecycle()
     val cameraSession by viewModel.cameraSession.collectAsStateWithLifecycle()
+    val appUpdatePreferences by viewModel.appUpdatePreferences.collectAsStateWithLifecycle()
+    val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
+    val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val photoViewerSession by viewModel.photoViewerSession.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { msg ->
@@ -130,6 +143,7 @@ private fun AnbarTicketNavApp(
     val navigateToTopTab: (TopLevelTab) -> Unit = { tab ->
         val destination = when (tab) {
             TopLevelTab.WAREHOUSES -> Routes.WAREHOUSES
+            TopLevelTab.GALLERY -> Routes.GALLERY
             TopLevelTab.MAP -> Routes.MAP
             TopLevelTab.SEARCH -> Routes.SEARCH
             TopLevelTab.REPORTS -> Routes.REPORTS
@@ -141,6 +155,15 @@ private fun AnbarTicketNavApp(
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    val openSessionViewer: (List<Long>, Long, String) -> Unit = { photoIds, initialPhotoId, sectionTitle ->
+        viewModel.openPhotoViewerSession(
+            photoIds = photoIds,
+            initialPhotoId = initialPhotoId,
+            sectionTitle = sectionTitle,
+        )
+        navController.navigate(Routes.VIEWER_SESSION)
     }
 
     NavHost(
@@ -156,15 +179,17 @@ private fun AnbarTicketNavApp(
                 syncedPhotoCount = syncedPhotoCount,
                 isCloudSyncRunning = cloudTransferProgress.isRunning || localZipProgress.isRunning,
                 isDarkTheme = isDarkTheme,
+                updateStatus = updateCheckState,
                 snackbarHostState = snackbarHostState,
                 onToggleTheme = viewModel::toggleTheme,
                 onOpenCloudBackup = { navController.navigate(Routes.CLOUD_BACKUP) },
+                onOpenUpdateDialog = viewModel::openUpdateDialog,
                 onSelectTab = navigateToTopTab,
                 onOpenWarehouse = { warehouseId ->
                     navController.navigate(Routes.rows(warehouseId))
                 },
                 onAddWarehouse = viewModel::addWarehouse,
-                onRenameWarehouse = viewModel::renameWarehouse,
+                onUpdateWarehouse = viewModel::updateWarehouse,
                 onDeleteWarehouse = viewModel::deleteWarehouse,
             )
         }
@@ -198,6 +223,87 @@ private fun AnbarTicketNavApp(
             )
         }
 
+        composable(Routes.GALLERY) {
+            TicketGalleryScreen(
+                allTickets = allTicketDetails,
+                warehouses = warehouses,
+                rowReportItems = rowReportItems,
+                palletOptions = allPalletOptions,
+                allCartons = allCartons,
+                initialWarehouseId = null,
+                initialRowId = null,
+                showBottomBar = true,
+                isDarkTheme = isDarkTheme,
+                snackbarHostState = snackbarHostState,
+                onBack = null,
+                onToggleTheme = viewModel::toggleTheme,
+                onSelectTab = navigateToTopTab,
+                onOpenViewer = openSessionViewer,
+                onUpdateTicket = viewModel::updateTicket,
+                onDeletePhoto = viewModel::deletePhoto,
+                onDeletePhotos = viewModel::deletePhotos,
+                onGoToWarehouses = { navigateToTopTab(TopLevelTab.WAREHOUSES) },
+            )
+        }
+
+        composable(
+            route = Routes.GALLERY_WAREHOUSE,
+            arguments = listOf(navArgument("warehouseId") { type = NavType.LongType }),
+        ) { backStackEntry ->
+            val warehouseId = backStackEntry.arguments?.getLong("warehouseId")
+            TicketGalleryScreen(
+                allTickets = allTicketDetails,
+                warehouses = warehouses,
+                rowReportItems = rowReportItems,
+                palletOptions = allPalletOptions,
+                allCartons = allCartons,
+                initialWarehouseId = warehouseId,
+                initialRowId = null,
+                showBottomBar = false,
+                isDarkTheme = isDarkTheme,
+                snackbarHostState = snackbarHostState,
+                onBack = { navController.popBackStack() },
+                onToggleTheme = viewModel::toggleTheme,
+                onSelectTab = navigateToTopTab,
+                onOpenViewer = openSessionViewer,
+                onUpdateTicket = viewModel::updateTicket,
+                onDeletePhoto = viewModel::deletePhoto,
+                onDeletePhotos = viewModel::deletePhotos,
+                onGoToWarehouses = { navigateToTopTab(TopLevelTab.WAREHOUSES) },
+            )
+        }
+
+        composable(
+            route = Routes.GALLERY_ROW,
+            arguments = listOf(
+                navArgument("warehouseId") { type = NavType.LongType },
+                navArgument("rowId") { type = NavType.LongType },
+            ),
+        ) { backStackEntry ->
+            val warehouseId = backStackEntry.arguments?.getLong("warehouseId")?.takeIf { it > 0L }
+            val rowId = backStackEntry.arguments?.getLong("rowId")
+            TicketGalleryScreen(
+                allTickets = allTicketDetails,
+                warehouses = warehouses,
+                rowReportItems = rowReportItems,
+                palletOptions = allPalletOptions,
+                allCartons = allCartons,
+                initialWarehouseId = warehouseId,
+                initialRowId = rowId,
+                showBottomBar = false,
+                isDarkTheme = isDarkTheme,
+                snackbarHostState = snackbarHostState,
+                onBack = { navController.popBackStack() },
+                onToggleTheme = viewModel::toggleTheme,
+                onSelectTab = navigateToTopTab,
+                onOpenViewer = openSessionViewer,
+                onUpdateTicket = viewModel::updateTicket,
+                onDeletePhoto = viewModel::deletePhoto,
+                onDeletePhotos = viewModel::deletePhotos,
+                onGoToWarehouses = { navigateToTopTab(TopLevelTab.WAREHOUSES) },
+            )
+        }
+
         composable(Routes.MAP) {
             WarehouseMapScreen(
                 warehouses = warehouses,
@@ -225,6 +331,8 @@ private fun AnbarTicketNavApp(
                     viewModel.resetCameraSession()
                     navController.navigate(Routes.cameraPallet(palletId))
                 },
+                onMoveRow = viewModel::moveRow,
+                onMovePallet = viewModel::movePallet,
                 onGoToWarehouses = { navigateToTopTab(TopLevelTab.WAREHOUSES) },
             )
         }
@@ -260,6 +368,8 @@ private fun AnbarTicketNavApp(
                     viewModel.resetCameraSession()
                     navController.navigate(Routes.cameraPallet(palletId))
                 },
+                onMoveRow = viewModel::moveRow,
+                onMovePallet = viewModel::movePallet,
                 onGoToWarehouses = { navigateToTopTab(TopLevelTab.WAREHOUSES) },
             )
         }
@@ -273,8 +383,8 @@ private fun AnbarTicketNavApp(
                 snackbarHostState = snackbarHostState,
                 onToggleTheme = viewModel::toggleTheme,
                 onSelectTab = navigateToTopTab,
-                onOpenTicketViewer = { photoId ->
-                    navController.navigate(Routes.viewerSingle(photoId))
+                onOpenTicketViewer = { photoIds, selectedPhotoId ->
+                    openSessionViewer(photoIds, selectedPhotoId, "نتایج جست‌وجو")
                 },
                 onUpdateTicket = viewModel::updateTicket,
                 onDeleteTicket = viewModel::deletePhoto,
@@ -311,14 +421,17 @@ private fun AnbarTicketNavApp(
             RowListScreen(
                 warehouse = warehouse,
                 rows = rows,
+                allWarehouses = warehouses,
                 isDarkTheme = isDarkTheme,
                 snackbarHostState = snackbarHostState,
                 onBack = { navController.popBackStack() },
                 onToggleTheme = viewModel::toggleTheme,
+                onOpenGallery = { navController.navigate(Routes.galleryWarehouse(warehouseId)) },
                 onOpenMap = { navController.navigate(Routes.mapWarehouse(warehouseId)) },
                 onOpenRow = { rowId -> navController.navigate(Routes.pallets(rowId)) },
-                onAddRow = { name, cb -> viewModel.addRow(warehouseId, name, cb) },
-                onRenameRow = { rowId, name, cb -> viewModel.renameRow(warehouseId, rowId, name, cb) },
+                onAddRow = { name, levelCount, bayCount, cb -> viewModel.addRow(warehouseId, name, levelCount, bayCount, cb) },
+                onUpdateRow = { rowId, name, levelCount, bayCount, cb -> viewModel.updateRow(warehouseId, rowId, name, levelCount, bayCount, cb) },
+                onMoveRow = viewModel::moveRow,
                 onDeleteRow = viewModel::deleteRow,
             )
         }
@@ -336,21 +449,29 @@ private fun AnbarTicketNavApp(
             PalletListScreen(
                 rowInfo = rowInfo,
                 pallets = pallets,
+                allRows = rowReportItems,
                 isDarkTheme = isDarkTheme,
                 snackbarHostState = snackbarHostState,
                 onBack = { navController.popBackStack() },
                 onToggleTheme = viewModel::toggleTheme,
+                onOpenGallery = {
+                    val whId = rowInfo?.warehouseId
+                        ?: rowReportItems.firstOrNull { it.rowId == rowId }?.warehouseId
+                        ?: -1L
+                    navController.navigate(Routes.galleryRow(whId, rowId))
+                },
                 onOpenPallet = { palletId -> navController.navigate(Routes.palletDetail(palletId)) },
                 onQuickCameraPallet = { palletId ->
                     viewModel.resetCameraSession()
                     navController.navigate(Routes.cameraPallet(palletId))
                 },
-                onAddPallet = { name, cartons, items, cb ->
-                    viewModel.addPallet(rowId, name, cartons, items, cb)
+                onAddPallet = { name, cartons, items, shelfLevel, shelfSide, shelfPosition, cb ->
+                    viewModel.addPallet(rowId, name, cartons, items, shelfLevel, shelfSide, shelfPosition, cb)
                 },
-                onUpdatePallet = { palletId, name, cartons, items, cb ->
-                    viewModel.updatePallet(rowId, palletId, name, cartons, items, cb)
+                onUpdatePallet = { palletId, name, cartons, items, shelfLevel, shelfSide, shelfPosition, cb ->
+                    viewModel.updatePallet(rowId, palletId, name, cartons, items, shelfLevel, shelfSide, shelfPosition, cb)
                 },
+                onMovePallet = viewModel::movePallet,
                 onDeletePallet = viewModel::deletePallet,
             )
         }
@@ -375,6 +496,7 @@ private fun AnbarTicketNavApp(
                 palletTickets = palletTickets,
                 cartons = cartons,
                 palletOptions = allPalletOptions,
+                allRows = rowReportItems,
                 allCartons = allCartons,
                 isDarkTheme = isDarkTheme,
                 watermarkEnabled = watermarkEnabled,
@@ -395,9 +517,12 @@ private fun AnbarTicketNavApp(
                 },
                 onUpdateTicket = viewModel::updateTicket,
                 onDeletePhoto = viewModel::deletePhoto,
-                onUpdatePallet = { name, cartonCount, itemCount, cb ->
+                onUpdatePallet = { name, cartonCount, itemCount, shelfLevel, shelfSide, shelfPosition, cb ->
                     val rowId = palletInfo?.rowId ?: palletSummary?.rowId ?: return@PalletDetailScreen
-                    viewModel.updatePallet(rowId, palletId, name, cartonCount, itemCount, cb)
+                    viewModel.updatePallet(rowId, palletId, name, cartonCount, itemCount, shelfLevel, shelfSide, shelfPosition, cb)
+                },
+                onMovePallet = { targetRowId, targetLevel, targetSide, targetPosition, cb ->
+                    viewModel.movePallet(palletId, targetRowId, targetLevel, targetSide, targetPosition, cb)
                 },
                 onOpenCarton = { cartonId ->
                     navController.navigate(Routes.cartonDetail(palletId, cartonId))
@@ -468,8 +593,14 @@ private fun AnbarTicketNavApp(
             val palletInfo by remember(palletId) { viewModel.observePalletPathInfo(palletId) }
                 .collectAsStateWithLifecycle(initialValue = null)
 
-            val title = palletInfo?.let { "${it.warehouseName} > ${it.rowName} > ${it.palletName}" }
-                ?: "تیکت پالت"
+            val title = palletInfo?.let {
+                val shelfTag = ShelfPositionFormatter.formatCompact(it.shelfLevel, it.shelfSide, it.shelfPosition)
+                if (shelfTag.isNotEmpty()) {
+                    "${it.warehouseName} > ${it.rowName} ($shelfTag) > ${it.palletName}"
+                } else {
+                    "${it.warehouseName} > ${it.rowName} > ${it.palletName}"
+                }
+            } ?: "تیکت پالت"
             val folderSubtitle = palletInfo?.let {
                 "پوشه: ${it.palletName}/${PersianUtils.PALLET_TICKET_SUBFOLDER}"
             } ?: "ذخیره در پوشه تیکت پالت"
@@ -509,7 +640,12 @@ private fun AnbarTicketNavApp(
                 .collectAsStateWithLifecycle(initialValue = null)
 
             val title = cartonInfo?.let {
-                "${it.warehouseName} > ${it.rowName} > ${it.palletName} > ${it.cartonName}"
+                val shelfTag = ShelfPositionFormatter.formatCompact(it.shelfLevel, it.shelfSide, it.shelfPosition)
+                if (shelfTag.isNotEmpty()) {
+                    "${it.warehouseName} > ${it.rowName} ($shelfTag) > ${it.palletName} > ${it.cartonName}"
+                } else {
+                    "${it.warehouseName} > ${it.rowName} > ${it.palletName} > ${it.cartonName}"
+                }
             } ?: "تیکت کارتن"
             val folderSubtitle = cartonInfo?.let {
                 "پوشه: ${PersianUtils.CARTONS_PARENT_SUBFOLDER}/${it.cartonName}"
@@ -555,6 +691,7 @@ private fun AnbarTicketNavApp(
                 initialIndex = initialIndex,
                 palletOptions = allPalletOptions,
                 allCartons = allCartons,
+                sectionTitle = tickets.firstOrNull()?.let { "تیکت‌های ${it.palletName}" }.orEmpty(),
                 onBack = { navController.popBackStack() },
                 onUpdateTicket = viewModel::updateTicket,
                 onDeletePhoto = viewModel::deletePhoto,
@@ -579,7 +716,36 @@ private fun AnbarTicketNavApp(
                 initialIndex = initialIndex,
                 palletOptions = allPalletOptions,
                 allCartons = allCartons,
+                sectionTitle = tickets.firstOrNull()?.let { "تیکت‌های ${it.cartonName ?: it.palletName}" }.orEmpty(),
                 onBack = { navController.popBackStack() },
+                onUpdateTicket = viewModel::updateTicket,
+                onDeletePhoto = viewModel::deletePhoto,
+            )
+        }
+
+        composable(Routes.VIEWER_SESSION) {
+            val ticketById = remember(allTicketDetails) { allTicketDetails.associateBy { it.id } }
+            val sessionTickets = remember(photoViewerSession.photoIds, ticketById) {
+                photoViewerSession.photoIds.mapNotNull { ticketById[it] }
+            }
+            val initialIdx = remember(sessionTickets, photoViewerSession.initialPhotoId) {
+                sessionTickets.indexOfFirst { it.id == photoViewerSession.initialPhotoId }.coerceAtLeast(0)
+            }
+
+            PhotoViewerScreen(
+                tickets = sessionTickets,
+                initialIndex = initialIdx,
+                palletOptions = allPalletOptions,
+                allCartons = allCartons,
+                sectionTitle = photoViewerSession.sectionTitle,
+                onBack = { navController.popBackStack() },
+                onOpenLocation = { ticket ->
+                    if (ticket.cartonId != null) {
+                        navController.navigate(Routes.cartonDetail(ticket.palletId, ticket.cartonId))
+                    } else {
+                        navController.navigate(Routes.palletDetail(ticket.palletId))
+                    }
+                },
                 onUpdateTicket = viewModel::updateTicket,
                 onDeletePhoto = viewModel::deletePhoto,
             )
@@ -600,7 +766,15 @@ private fun AnbarTicketNavApp(
                     initialIndex = 0,
                     palletOptions = allPalletOptions,
                     allCartons = allCartons,
+                    sectionTitle = list.firstOrNull()?.palletName.orEmpty(),
                     onBack = { navController.popBackStack() },
+                    onOpenLocation = { item ->
+                        if (item.cartonId != null) {
+                            navController.navigate(Routes.cartonDetail(item.palletId, item.cartonId))
+                        } else {
+                            navController.navigate(Routes.palletDetail(item.palletId))
+                        }
+                    },
                     onUpdateTicket = viewModel::updateTicket,
                     onDeletePhoto = { id ->
                         viewModel.deletePhoto(id)
@@ -609,5 +783,17 @@ private fun AnbarTicketNavApp(
                 )
             }
         }
+    }
+
+    if (showUpdateDialog) {
+        AppUpdateDialog(
+            currentVersionName = viewModel.currentAppVersionName,
+            updatePreferences = appUpdatePreferences,
+            updateStatus = updateCheckState,
+            onDismiss = viewModel::dismissUpdateDialog,
+            onSaveRepoSlug = viewModel::saveGitHubRepoSlug,
+            onSetAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+            onCheckNow = { viewModel.checkForAppUpdate(isUserInitiated = true) },
+        )
     }
 }

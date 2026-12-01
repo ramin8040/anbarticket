@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.BrandingWatermark
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,6 +76,8 @@ import com.example.data.local.CartonSummary
 import com.example.data.local.PalletOptionItem
 import com.example.data.local.PalletPathInfo
 import com.example.data.local.PalletSummary
+import com.example.data.local.RowReportItem
+import com.example.data.local.ShelfPositionFormatter
 import com.example.data.local.TicketDetailItem
 import com.example.data.local.TicketPhotoEntity
 import com.example.ui.components.CartonFormDialog
@@ -83,11 +86,14 @@ import com.example.ui.components.EditTicketDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FolderPathBanner
 import com.example.ui.components.HierarchyBreadcrumb
+import com.example.ui.components.MovePalletDialog
 import com.example.ui.components.OverflowActionMenu
 import com.example.ui.components.PalletFormDialog
+import com.example.ui.components.ShelfPositionBadge
 import com.example.ui.components.StatBadge
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.TicketPhotoTile
+import com.example.ui.icons.IconsaxVectors
 import com.example.util.PersianUtils
 import com.example.util.PersianUtils.toPersianNumber
 
@@ -99,6 +105,7 @@ fun PalletDetailScreen(
     palletTickets: List<TicketPhotoEntity>,
     cartons: List<CartonSummary>,
     palletOptions: List<PalletOptionItem>,
+    allRows: List<RowReportItem>,
     allCartons: List<CartonEntity>,
     isDarkTheme: Boolean,
     watermarkEnabled: Boolean,
@@ -123,7 +130,22 @@ fun PalletDetailScreen(
         onResult: (String?) -> Unit,
     ) -> Unit,
     onDeletePhoto: (Long) -> Unit,
-    onUpdatePallet: (name: String, cartonCount: Int, itemCount: Int, onResult: (String?) -> Unit) -> Unit,
+    onUpdatePallet: (
+        name: String,
+        cartonCount: Int,
+        itemCount: Int,
+        shelfLevel: Int,
+        shelfSide: String,
+        shelfPosition: Int,
+        onResult: (String?) -> Unit,
+    ) -> Unit,
+    onMovePallet: (
+        targetRowId: Long,
+        targetShelfLevel: Int?,
+        targetShelfSide: String?,
+        targetShelfPosition: Int?,
+        onResult: (String?) -> Unit,
+    ) -> Unit,
     onOpenCarton: (Long) -> Unit,
     onQuickCameraForCarton: (Long) -> Unit,
     onAddCarton: (name: String, itemCount: Int, onResult: (String?) -> Unit) -> Unit,
@@ -132,6 +154,7 @@ fun PalletDetailScreen(
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = تیکت‌های پالت, 1 = کارتن‌های روی پالت
     var showEditPalletDialog by remember { mutableStateOf(false) }
+    var showMovePalletDialog by remember { mutableStateOf(false) }
     var showAddCartonDialog by remember { mutableStateOf(false) }
     var editingCarton by remember { mutableStateOf<CartonSummary?>(null) }
     var deletingCarton by remember { mutableStateOf<CartonSummary?>(null) }
@@ -153,6 +176,12 @@ fun PalletDetailScreen(
     val cartonCount = palletSummary?.cartonCount ?: palletInfo?.cartonCount ?: 0
     val itemCount = palletSummary?.itemCount ?: palletInfo?.itemCount ?: 0
     val cartonsTotalItems = palletSummary?.cartonsTotalItems ?: 0
+    val rowLevelCount = palletInfo?.rowLevelCount ?: 0
+    val rowBayCount = palletInfo?.rowBayCount ?: 0
+    val shelfLevel = palletSummary?.shelfLevel ?: palletInfo?.shelfLevel ?: 0
+    val shelfSide = palletSummary?.shelfSide ?: palletInfo?.shelfSide ?: ""
+    val shelfPosition = palletSummary?.shelfPosition ?: palletInfo?.shelfPosition ?: 0
+    val shelfCompact = ShelfPositionFormatter.formatCompact(shelfLevel, shelfSide, shelfPosition)
 
     val targetFolderPath = if (selectedTab == 0) {
         PersianUtils.buildTargetTicketFolderPath(warehouseName, rowName, palletName, cartonName = null)
@@ -168,14 +197,18 @@ fun PalletDetailScreen(
                 title = {
                     Column {
                         Text(
-                            text = palletName,
+                            text = "📦 $palletName",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "$warehouseName  •  $rowName",
+                            text = if (shelfCompact.isNotEmpty()) {
+                                "$warehouseName  •  $rowName  •  $shelfCompact"
+                            } else {
+                                "$warehouseName  •  $rowName"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -198,13 +231,25 @@ fun PalletDetailScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = { showMovePalletDialog = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("move_pallet_detail_button"),
+                    ) {
+                        Icon(
+                            imageVector = IconsaxVectors.ArrowSwapHorizontal,
+                            contentDescription = "انتقال پالت به ردیف دیگر",
+                            tint = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    IconButton(
                         onClick = { showEditPalletDialog = true },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("edit_pallet_counts_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Edit,
+                            imageVector = IconsaxVectors.Edit2,
                             contentDescription = "ویرایش پالت و تعدادها",
                         )
                     }
@@ -223,9 +268,10 @@ fun PalletDetailScreen(
                 ExtendedFloatingActionButton(
                     onClick = { showAddCartonDialog = true },
                     icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = { Text("کارتن جدید") },
+                    text = { Text("✨ کارتن جدید") },
                     containerColor = MaterialTheme.colorScheme.secondary,
                     contentColor = MaterialTheme.colorScheme.onSecondary,
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.testTag("add_carton_fab"),
                 )
             }
@@ -254,6 +300,9 @@ fun PalletDetailScreen(
                         registeredCartonFolders = cartons.size,
                         itemCount = itemCount,
                         cartonsTotalItems = cartonsTotalItems,
+                        shelfLevel = shelfLevel,
+                        shelfSide = shelfSide,
+                        shelfPosition = shelfPosition,
                         onEditClick = { showEditPalletDialog = true },
                     )
                 }
@@ -269,7 +318,7 @@ fun PalletDetailScreen(
                             modifier = Modifier.testTag("tab_pallet_tickets"),
                         ) {
                             Text(
-                                text = "تیکت‌های پالت (${palletTickets.size.toPersianNumber()})",
+                                text = "📸 تیکت‌های پالت (${palletTickets.size.toPersianNumber()})",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -281,7 +330,7 @@ fun PalletDetailScreen(
                             modifier = Modifier.testTag("tab_pallet_cartons"),
                         ) {
                             Text(
-                                text = "کارتن‌های روی پالت (${cartons.size.toPersianNumber()})",
+                                text = "🗃️ کارتن‌های روی پالت (${cartons.size.toPersianNumber()})",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -375,9 +424,30 @@ fun PalletDetailScreen(
             initialName = palletName,
             initialCartonCount = cartonCount,
             initialItemCount = itemCount,
+            rowLevelCount = rowLevelCount,
+            rowBayCount = rowBayCount,
+            initialShelfLevel = shelfLevel,
+            initialShelfSide = shelfSide,
+            initialShelfPosition = shelfPosition,
             confirmLabel = "ذخیره تغییرات",
             onDismiss = { showEditPalletDialog = false },
             onConfirm = onUpdatePallet,
+        )
+    }
+
+    if (showMovePalletDialog) {
+        val currentRowId = palletInfo?.rowId ?: palletSummary?.rowId ?: -1L
+        MovePalletDialog(
+            palletName = palletName,
+            currentRowId = currentRowId,
+            currentWarehouseName = warehouseName,
+            currentRowName = rowName,
+            allRows = allRows,
+            currentShelfLevel = shelfLevel,
+            currentShelfSide = shelfSide,
+            currentShelfPosition = shelfPosition,
+            onDismiss = { showMovePalletDialog = false },
+            onConfirm = onMovePallet,
         )
     }
 
@@ -434,6 +504,9 @@ fun PalletDetailScreen(
                 capturedAt = photo.capturedAt,
                 jalaliDateTime = photo.jalaliDateTime,
                 note = photo.note,
+                shelfLevel = shelfLevel,
+                shelfSide = shelfSide,
+                shelfPosition = shelfPosition,
             )
             EditTicketDialog(
                 ticket = detail,
@@ -474,43 +547,55 @@ private fun PalletCountsSummaryCard(
     registeredCartonFolders: Int,
     itemCount: Int,
     cartonsTotalItems: Int,
+    shelfLevel: Int,
+    shelfSide: String,
+    shelfPosition: Int,
     onEditClick: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "آمار شمارش این پالت",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "📊 آمار شمارش این پالت",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (shelfLevel > 0 || shelfSide.isNotBlank()) {
+                        ShelfPositionBadge(
+                            shelfLevel = shelfLevel,
+                            shelfSide = shelfSide,
+                            shelfPosition = shelfPosition,
+                        )
+                    }
+                }
                 OutlinedButton(
                     onClick = onEditClick,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("inline_edit_pallet_counts"),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Edit,
+                        imageVector = IconsaxVectors.Edit2,
                         contentDescription = null,
                         modifier = Modifier.size(15.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("ویرایش تعدادها", style = MaterialTheme.typography.labelMedium)
+                    Text("ویرایش", style = MaterialTheme.typography.labelMedium)
                 }
             }
 
@@ -520,7 +605,7 @@ private fun PalletCountsSummaryCard(
             ) {
                 Surface(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(
@@ -528,7 +613,7 @@ private fun PalletCountsSummaryCard(
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
-                            text = "تعداد کارتن ثبت‌شده",
+                            text = "🗃️ تعداد کارتن ثبت‌شده",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -548,7 +633,7 @@ private fun PalletCountsSummaryCard(
 
                 Surface(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                 ) {
                     Column(
@@ -556,7 +641,7 @@ private fun PalletCountsSummaryCard(
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
-                            text = "تعداد اقلام شمارش‌شده",
+                            text = "🔢 تعداد اقلام شمارش‌شده",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
@@ -599,20 +684,20 @@ fun TicketCaptureActionBar(
                     contentColor = MaterialTheme.colorScheme.onSecondary,
                 ),
                 contentPadding = PaddingValues(vertical = 14.dp, horizontal = 14.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .weight(1.25f)
                     .minimumInteractiveComponentSize()
                     .testTag("${testTagPrefix}_rapid_camera_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Filled.CameraAlt,
+                    imageVector = IconsaxVectors.Camera,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "عکاسی پشت‌سرهم",
+                    text = "📸 عکاسی پشت‌سرهم",
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                 )
@@ -622,7 +707,7 @@ fun TicketCaptureActionBar(
                 onClick = onPickGallery,
                 enabled = !isImportingGallery,
                 contentPadding = PaddingValues(vertical = 14.dp, horizontal = 12.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
@@ -635,14 +720,14 @@ fun TicketCaptureActionBar(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Filled.PhotoLibrary,
+                        imageVector = IconsaxVectors.Gallery,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "از گالری",
+                    text = "🖼️ از گالری",
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                 )
@@ -660,9 +745,9 @@ fun TicketCaptureActionBar(
                 label = {
                     Text(
                         text = if (watermarkEnabled) {
-                            "واترمارک انبار، ردیف، پالت و تاریخ شمسی فعال است"
+                            "✅ واترمارک انبار، ردیف، پالت و تاریخ شمسی فعال است"
                         } else {
-                            "واترمارک روی عکس غیرفعال است"
+                            "⚠️ واترمارک روی عکس غیرفعال است"
                         },
                         style = MaterialTheme.typography.labelMedium,
                     )
@@ -691,17 +776,17 @@ private fun CartonFolderCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("carton_card_${carton.id}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -709,13 +794,13 @@ private fun CartonFolderCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(46.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Filled.Inventory2,
+                            imageVector = IconsaxVectors.Box3D,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(22.dp),
@@ -725,7 +810,7 @@ private fun CartonFolderCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = carton.name,
+                        text = "🗃️ ${carton.name}",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -733,7 +818,7 @@ private fun CartonFolderCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "پوشه اختصاصی کارتن",
+                        text = "📁 پوشه اختصاصی کارتن",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -750,7 +835,7 @@ private fun CartonFolderCard(
                         .testTag("carton_quick_camera_${carton.id}"),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.CameraAlt,
+                        imageVector = IconsaxVectors.Camera,
                         contentDescription = "عکاسی سریع از تیکت کارتن ${carton.name}",
                     )
                 }
@@ -769,7 +854,7 @@ private fun CartonFolderCard(
                 StatBadge(
                     label = "اقلام شمارش‌شده",
                     value = carton.itemCount,
-                    icon = Icons.Filled.Layers,
+                    icon = IconsaxVectors.Layer,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.weight(1f),
@@ -777,7 +862,7 @@ private fun CartonFolderCard(
                 StatBadge(
                     label = "عکس تیکت",
                     value = carton.photoCount,
-                    icon = Icons.Filled.PhotoLibrary,
+                    icon = IconsaxVectors.Gallery,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.weight(1f),

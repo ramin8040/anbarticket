@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Warehouse
@@ -57,6 +58,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -85,13 +87,18 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.CartonEntity
 import com.example.data.local.PalletEntity
 import com.example.data.local.RowReportItem
+import com.example.data.local.ShelfPositionFormatter
 import com.example.data.local.TicketDetailItem
 import com.example.data.local.WarehouseSummary
 import com.example.ui.components.AppBottomNavigationBar
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.MovePalletDialog
+import com.example.ui.components.MoveRowDialog
+import com.example.ui.components.ShelfPositionBadge
 import com.example.ui.components.StatBadge
 import com.example.ui.components.ThemeToggleButton
 import com.example.ui.components.TopLevelTab
+import com.example.ui.icons.IconsaxVectors
 import com.example.ui.map.MapPalletNode
 import com.example.ui.map.MapRowNode
 import com.example.ui.map.MapSelection
@@ -122,6 +129,8 @@ fun WarehouseMapScreen(
     onOpenRow: (Long) -> Unit,
     onOpenPallet: (Long) -> Unit,
     onQuickCameraPallet: (Long) -> Unit,
+    onMoveRow: (rowId: Long, targetWarehouseId: Long, (String?) -> Unit) -> Unit,
+    onMovePallet: (palletId: Long, targetRowId: Long, targetShelfLevel: Int?, targetShelfSide: String?, targetShelfPosition: Int?, (String?) -> Unit) -> Unit,
     onGoToWarehouses: () -> Unit,
 ) {
     val allMaps = remember(warehouses, rowReportItems, allPallets, allCartons, allTickets) {
@@ -138,10 +147,13 @@ fun WarehouseMapScreen(
         mutableStateOf(initialWarehouseId)
     }
     var viewMode by remember { mutableStateOf(MapViewMode.ISOMETRIC) }
+    var selectedFloorFilter by remember { mutableStateOf<Int?>(null) }
     var showLabels by remember { mutableStateOf(true) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var selection by remember { mutableStateOf<MapSelection?>(null) }
+    var movingPalletNode by remember { mutableStateOf<MapPalletNode?>(null) }
+    var movingRowNode by remember { mutableStateOf<MapRowNode?>(null) }
 
     // Ensure a valid warehouse is selected whenever warehouse list updates
     LaunchedEffect(allMaps, initialWarehouseId) {
@@ -180,7 +192,7 @@ fun WarehouseMapScreen(
                 title = {
                     Column {
                         Text(
-                            text = "نقشه سوله انبار",
+                            text = "🗺️ نقشه سوله انبار",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -188,8 +200,10 @@ fun WarehouseMapScreen(
                         )
                         Text(
                             text = activeHall?.let {
-                                "${it.warehouseName}  •  ${it.rows.size.toPersianNumber()} ردیف، ${it.totalPallets.toPersianNumber()} پالت"
-                            } ?: "نمای ایزومتریک و پلان دو بعدی",
+                                val unit = if (it.hasRacks) "قفسه" else "ردیف"
+                                val rackTag = if (it.maxLevels > 0) " • ${it.maxLevels.toPersianNumber()} طبقه" else ""
+                                "🏭 ${it.warehouseName}  •  ${it.rows.size.toPersianNumber()} $unit$rackTag، ${it.totalPallets.toPersianNumber()} پالت"
+                            } ?: "🧊 نمای ایزومتریک و پلان دو بعدی",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -248,7 +262,7 @@ fun WarehouseMapScreen(
                     EmptyStatePanel(
                         title = "سوله یا انباری برای ترسیم نقشه وجود ندارد",
                         description = "ابتدا در بخش انبارها یک سوله/انبار به همراه ردیف‌ها و پالت‌ها ثبت کنید تا نقشه ایزومتریک و دو بعدی آن به‌صورت خودکار ترسیم شود.",
-                        icon = Icons.Filled.Map,
+                        icon = IconsaxVectors.Map1,
                         actionLabel = "رفتن به لیست انبارها",
                         onAction = onGoToWarehouses,
                         actionTestTag = "map_empty_go_warehouses_button",
@@ -278,6 +292,7 @@ fun WarehouseMapScreen(
                                     onClick = {
                                         if (!isSelected) {
                                             selectedWarehouseId = hall.warehouseId
+                                            selectedFloorFilter = null
                                             selection = null
                                             zoom = 1f
                                             pan = Offset.Zero
@@ -292,7 +307,7 @@ fun WarehouseMapScreen(
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Filled.Warehouse,
+                                            imageVector = IconsaxVectors.Warehouse,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -319,6 +334,56 @@ fun WarehouseMapScreen(
                             }
                         },
                     )
+
+                    // 2b. Floor Level Filter Bar for Multi-Level Racked Warehouses
+                    if (activeHall.maxLevels > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilterChip(
+                                selected = selectedFloorFilter == null,
+                                onClick = {
+                                    selectedFloorFilter = null
+                                    selection = null
+                                },
+                                label = { Text("🏗️ همه طبقات (${activeHall.totalPallets.toPersianNumber()})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                                modifier = Modifier.testTag("map_floor_filter_all"),
+                            )
+                            for (lvl in 1..activeHall.maxLevels) {
+                                val countOnLevel = activeHall.rows
+                                    .filter { it.levelCount >= lvl }
+                                    .sumOf { r ->
+                                        r.pallets.count { p ->
+                                            val eff = if (p.shelfLevel in 1..r.levelCount) p.shelfLevel else 1
+                                            eff == lvl
+                                        }
+                                    }
+                                FilterChip(
+                                    selected = selectedFloorFilter == lvl,
+                                    onClick = {
+                                        selectedFloorFilter = lvl
+                                        selection = null
+                                    },
+                                    label = {
+                                        Text("طبقه ${lvl.toPersianNumber()} (${countOnLevel.toPersianNumber()})")
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                    modifier = Modifier.testTag("map_floor_filter_$lvl"),
+                                )
+                            }
+                        }
+                    }
 
                     // 3. Interactive Map Canvas Viewport
                     Card(
@@ -348,6 +413,7 @@ fun WarehouseMapScreen(
                                         pan = newPan
                                     },
                                     onSelect = { selection = it },
+                                    filterLevel = selectedFloorFilter,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -496,12 +562,14 @@ fun WarehouseMapScreen(
                                 pallet = cur.pallet,
                                 onDismiss = { selection = null },
                                 onOpenPallet = { onOpenPallet(cur.pallet.id) },
+                                onMovePallet = { movingPalletNode = cur.pallet },
                                 onQuickCamera = { onQuickCameraPallet(cur.pallet.id) },
                             )
                             is MapSelection.Row -> SelectedRowInspectorCard(
                                 row = cur.row,
                                 onDismiss = { selection = null },
                                 onOpenRow = { onOpenRow(cur.row.id) },
+                                onMoveRow = { movingRowNode = cur.row },
                             )
                             null -> Unit
                         }
@@ -516,6 +584,42 @@ fun WarehouseMapScreen(
                 }
             }
         }
+    }
+
+    movingPalletNode?.let { target ->
+        MovePalletDialog(
+            palletName = target.name,
+            currentRowId = target.rowId,
+            currentWarehouseName = target.warehouseName,
+            currentRowName = target.rowName,
+            allRows = rowReportItems,
+            currentShelfLevel = target.shelfLevel,
+            currentShelfSide = target.shelfSide,
+            currentShelfPosition = target.shelfPosition,
+            onDismiss = { movingPalletNode = null },
+            onConfirm = { targetRowId, targetLevel, targetSide, targetPos, callback ->
+                onMovePallet(target.id, targetRowId, targetLevel, targetSide, targetPos) { err ->
+                    if (err == null) selection = null
+                    callback(err)
+                }
+            },
+        )
+    }
+
+    movingRowNode?.let { target ->
+        MoveRowDialog(
+            rowName = target.name,
+            currentWarehouseId = target.warehouseId,
+            currentWarehouseName = activeHall?.warehouseName ?: "انبار",
+            warehouses = warehouses,
+            onDismiss = { movingRowNode = null },
+            onConfirm = { targetWarehouseId, callback ->
+                onMoveRow(target.id, targetWarehouseId) { err ->
+                    if (err == null) selection = null
+                    callback(err)
+                }
+            },
+        )
     }
 }
 
@@ -706,14 +810,14 @@ private fun HallCompactSummaryBar(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "ردیف‌ها",
+                            text = if (hall.hasRacks) "قفسه‌ها" else "ردیف‌ها",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                         Icon(
                             imageVector = Icons.Filled.OpenInNew,
-                            contentDescription = "باز کردن ردیف‌های سوله",
+                            contentDescription = "باز کردن ردیف‌ها و قفسه‌های سوله",
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(13.dp),
                         )
@@ -726,29 +830,29 @@ private fun HallCompactSummaryBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 StatBadge(
-                    label = "ردیف",
+                    label = if (hall.hasRacks) "🏗️ قفسه" else "🗂️ ردیف",
                     value = hall.rows.size,
-                    icon = Icons.Filled.ViewColumn,
+                    icon = IconsaxVectors.RowVertical,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "پالت",
+                    label = "📦 پالت",
                     value = hall.totalPallets,
-                    icon = Icons.Filled.Inventory,
+                    icon = IconsaxVectors.Box3D,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "کارتن",
+                    label = "🗃️ کارتن",
                     value = hall.totalCartons,
-                    icon = Icons.Filled.Inventory2,
+                    icon = IconsaxVectors.Box3D,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "تیکت",
+                    label = "📸 تیکت",
                     value = hall.totalTickets,
-                    icon = Icons.Filled.PhotoLibrary,
+                    icon = IconsaxVectors.Gallery,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.weight(1f),
@@ -763,6 +867,7 @@ private fun SelectedPalletInspectorCard(
     pallet: MapPalletNode,
     onDismiss: () -> Unit,
     onOpenPallet: () -> Unit,
+    onMovePallet: () -> Unit,
     onQuickCamera: () -> Unit,
 ) {
     val statusBg = when (pallet.status) {
@@ -820,14 +925,31 @@ private fun SelectedPalletInspectorCard(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
+                    val shelfFull = ShelfPositionFormatter.formatFull(
+                        pallet.shelfLevel,
+                        pallet.shelfSide,
+                        pallet.shelfPosition,
+                    )
                     Text(
-                        text = "${pallet.warehouseName} ← ${pallet.rowName} (جایگاه ${(pallet.slotIndex + 1).toPersianNumber()})",
+                        text = if (shelfFull.isNotEmpty()) {
+                            "${pallet.warehouseName} ← ${pallet.rowName} ← $shelfFull"
+                        } else {
+                            "${pallet.warehouseName} ← ${pallet.rowName} (جایگاه ${(pallet.slotIndex + 1).toPersianNumber()})"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (pallet.shelfLevel > 0) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        ShelfPositionBadge(
+                            shelfLevel = pallet.shelfLevel,
+                            shelfSide = pallet.shelfSide,
+                            shelfPosition = pallet.shelfPosition,
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onDismiss,
@@ -847,23 +969,23 @@ private fun SelectedPalletInspectorCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatBadge(
-                    label = "کارتن",
+                    label = "🗃️ کارتن",
                     value = pallet.effectiveCartonCount,
-                    icon = Icons.Filled.Inventory2,
+                    icon = IconsaxVectors.Box3D,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "اقلام",
+                    label = "🔢 اقلام",
                     value = pallet.effectiveItemCount,
-                    icon = Icons.Filled.Layers,
+                    icon = IconsaxVectors.Layer,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "تیکت",
+                    label = "📸 تیکت",
                     value = pallet.ticketCount,
-                    icon = Icons.Filled.PhotoLibrary,
+                    icon = IconsaxVectors.Gallery,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.weight(1f),
@@ -876,18 +998,29 @@ private fun SelectedPalletInspectorCard(
             ) {
                 FilledTonalButton(
                     onClick = onOpenPallet,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("map_open_pallet_detail_button"),
                 ) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("جزئیات پالت")
+                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("جزئیات", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onMovePallet,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("map_move_pallet_button"),
+                ) {
+                    Icon(IconsaxVectors.ArrowSwapHorizontal, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("جابجایی", maxLines = 1)
                 }
                 Button(
                     onClick = onQuickCamera,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.secondary,
                         contentColor = MaterialTheme.colorScheme.onSecondary,
@@ -896,9 +1029,9 @@ private fun SelectedPalletInspectorCard(
                         .weight(1f)
                         .testTag("map_quick_camera_pallet_button"),
                 ) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("عکاسی تیکت")
+                    Icon(IconsaxVectors.Camera, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("عکاسی", maxLines = 1)
                 }
             }
         }
@@ -910,6 +1043,7 @@ private fun SelectedRowInspectorCard(
     row: MapRowNode,
     onDismiss: () -> Unit,
     onOpenRow: () -> Unit,
+    onMoveRow: () -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -937,7 +1071,13 @@ private fun SelectedRowInspectorCard(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "${row.pallets.size.toPersianNumber()} پالت چیدمان‌شده در این ردیف",
+                        text = if (row.levelCount > 0) {
+                            val effectiveBays = (if (row.bayCount > 0) row.bayCount else 7).coerceIn(1, 30)
+                            val totalSlots = ShelfPositionFormatter.totalSlots(row.levelCount, effectiveBays)
+                            "🏗️ قفسه ${row.levelCount.toPersianNumber()} طبقه × ${effectiveBays.toPersianNumber()} جایگاه (${totalSlots.toPersianNumber()} جایگاه) • ${row.pallets.size.toPersianNumber()} پالت"
+                        } else {
+                            "${row.pallets.size.toPersianNumber()} پالت چیدمان‌شده در این ردیف"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -955,38 +1095,55 @@ private fun SelectedRowInspectorCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatBadge(
-                    label = "کارتن",
+                    label = "🗃️ کارتن",
                     value = row.totalCartons,
-                    icon = Icons.Filled.Inventory2,
+                    icon = IconsaxVectors.Box3D,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "اقلام",
+                    label = "🔢 اقلام",
                     value = row.totalItems,
-                    icon = Icons.Filled.Layers,
+                    icon = IconsaxVectors.Layer,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.weight(1f),
                 )
                 StatBadge(
-                    label = "تیکت",
+                    label = "📸 تیکت",
                     value = row.totalTickets,
-                    icon = Icons.Filled.PhotoLibrary,
+                    icon = IconsaxVectors.Gallery,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.weight(1f),
                 )
             }
 
-            Button(
-                onClick = onOpenRow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("map_open_row_pallets_button"),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Filled.ViewColumn, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("ورود به لیست پالت‌های این ردیف")
+                OutlinedButton(
+                    onClick = onMoveRow,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .testTag("map_move_row_button"),
+                ) {
+                    Icon(IconsaxVectors.ArrowSwapHorizontal, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (row.levelCount > 0) "جابجایی قفسه" else "جابجایی ردیف", maxLines = 1)
+                }
+                Button(
+                    onClick = onOpenRow,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .testTag("map_open_row_pallets_button"),
+                ) {
+                    Icon(IconsaxVectors.RowVertical, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (row.levelCount > 0) "نمای قفسه و پالت‌ها" else "پالت‌های ردیف", maxLines = 1)
+                }
             }
         }
     }

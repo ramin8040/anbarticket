@@ -49,7 +49,10 @@ interface WarehouseDao {
                     MAX(p.itemCount, COALESCE((SELECT SUM(c.itemCount) FROM cartons c WHERE c.palletId = p.id), 0))
                 ) FROM pallets p INNER JOIN rows r ON p.rowId = r.id WHERE r.warehouseId = w.id
             ), 0) AS totalItems,
-            (SELECT COUNT(*) FROM ticket_photos tp INNER JOIN pallets p ON tp.palletId = p.id INNER JOIN rows r ON p.rowId = r.id WHERE r.warehouseId = w.id) AS photoCount
+            (SELECT COUNT(*) FROM ticket_photos tp INNER JOIN pallets p ON tp.palletId = p.id INNER JOIN rows r ON p.rowId = r.id WHERE r.warehouseId = w.id) AS photoCount,
+            w.hasRacks AS hasRacks,
+            w.defaultShelfLevels AS defaultShelfLevels,
+            w.defaultBayCount AS defaultBayCount
         FROM warehouses w
         ORDER BY w.createdAt DESC
         """
@@ -67,6 +70,9 @@ interface WarehouseDao {
 
     @Query("UPDATE warehouses SET name = :name WHERE id = :id")
     suspend fun updateWarehouseName(id: Long, name: String)
+
+    @Query("UPDATE warehouses SET name = :name, hasRacks = :hasRacks, defaultShelfLevels = :defaultShelfLevels, defaultBayCount = :defaultBayCount WHERE id = :id")
+    suspend fun updateWarehouse(id: Long, name: String, hasRacks: Boolean, defaultShelfLevels: Int, defaultBayCount: Int)
 
     @Query("DELETE FROM warehouses WHERE id = :id")
     suspend fun deleteWarehouseById(id: Long)
@@ -90,7 +96,9 @@ interface WarehouseDao {
                     MAX(p.itemCount, COALESCE((SELECT SUM(c.itemCount) FROM cartons c WHERE c.palletId = p.id), 0))
                 ) FROM pallets p WHERE p.rowId = r.id
             ), 0) AS totalItems,
-            (SELECT COUNT(*) FROM ticket_photos tp INNER JOIN pallets p ON tp.palletId = p.id WHERE p.rowId = r.id) AS photoCount
+            (SELECT COUNT(*) FROM ticket_photos tp INNER JOIN pallets p ON tp.palletId = p.id WHERE p.rowId = r.id) AS photoCount,
+            r.levelCount AS levelCount,
+            r.bayCount AS bayCount
         FROM rows r
         WHERE r.warehouseId = :warehouseId
         ORDER BY r.createdAt DESC
@@ -104,7 +112,10 @@ interface WarehouseDao {
             w.id AS warehouseId,
             w.name AS warehouseName,
             r.id AS rowId,
-            r.name AS rowName
+            r.name AS rowName,
+            w.hasRacks AS warehouseHasRacks,
+            r.levelCount AS levelCount,
+            r.bayCount AS bayCount
         FROM rows r
         INNER JOIN warehouses w ON r.warehouseId = w.id
         WHERE r.id = :rowId
@@ -122,6 +133,12 @@ interface WarehouseDao {
     @Query("UPDATE rows SET name = :name WHERE id = :id")
     suspend fun updateRowName(id: Long, name: String)
 
+    @Query("UPDATE rows SET name = :name, levelCount = :levelCount, bayCount = :bayCount WHERE id = :id")
+    suspend fun updateRow(id: Long, name: String, levelCount: Int, bayCount: Int)
+
+    @Query("UPDATE rows SET warehouseId = :targetWarehouseId WHERE id = :rowId")
+    suspend fun updateRowWarehouse(rowId: Long, targetWarehouseId: Long)
+
     @Query("DELETE FROM rows WHERE id = :id")
     suspend fun deleteRowById(id: Long)
 
@@ -138,7 +155,10 @@ interface WarehouseDao {
             (SELECT COUNT(*) FROM cartons c WHERE c.palletId = p.id) AS registeredCartonCount,
             COALESCE((SELECT SUM(c.itemCount) FROM cartons c WHERE c.palletId = p.id), 0) AS cartonsTotalItems,
             (SELECT COUNT(*) FROM ticket_photos tp WHERE tp.palletId = p.id AND tp.cartonId IS NULL) AS palletPhotoCount,
-            (SELECT COUNT(*) FROM ticket_photos tp WHERE tp.palletId = p.id) AS totalPhotoCount
+            (SELECT COUNT(*) FROM ticket_photos tp WHERE tp.palletId = p.id) AS totalPhotoCount,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM pallets p
         WHERE p.rowId = :rowId
         ORDER BY p.createdAt DESC
@@ -158,7 +178,10 @@ interface WarehouseDao {
             (SELECT COUNT(*) FROM cartons c WHERE c.palletId = p.id) AS registeredCartonCount,
             COALESCE((SELECT SUM(c.itemCount) FROM cartons c WHERE c.palletId = p.id), 0) AS cartonsTotalItems,
             (SELECT COUNT(*) FROM ticket_photos tp WHERE tp.palletId = p.id AND tp.cartonId IS NULL) AS palletPhotoCount,
-            (SELECT COUNT(*) FROM ticket_photos tp WHERE tp.palletId = p.id) AS totalPhotoCount
+            (SELECT COUNT(*) FROM ticket_photos tp WHERE tp.palletId = p.id) AS totalPhotoCount,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM pallets p
         WHERE p.id = :palletId
         LIMIT 1
@@ -176,7 +199,12 @@ interface WarehouseDao {
             p.id AS palletId,
             p.name AS palletName,
             p.cartonCount AS cartonCount,
-            p.itemCount AS itemCount
+            p.itemCount AS itemCount,
+            r.levelCount AS rowLevelCount,
+            r.bayCount AS rowBayCount,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM pallets p
         INNER JOIN rows r ON p.rowId = r.id
         INNER JOIN warehouses w ON r.warehouseId = w.id
@@ -196,7 +224,12 @@ interface WarehouseDao {
             p.id AS palletId,
             p.name AS palletName,
             p.cartonCount AS cartonCount,
-            p.itemCount AS itemCount
+            p.itemCount AS itemCount,
+            r.levelCount AS rowLevelCount,
+            r.bayCount AS rowBayCount,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM pallets p
         INNER JOIN rows r ON p.rowId = r.id
         INNER JOIN warehouses w ON r.warehouseId = w.id
@@ -214,6 +247,15 @@ interface WarehouseDao {
 
     @Query("UPDATE pallets SET name = :name, cartonCount = :cartonCount, itemCount = :itemCount WHERE id = :id")
     suspend fun updatePallet(id: Long, name: String, cartonCount: Int, itemCount: Int)
+
+    @Query("UPDATE pallets SET name = :name, cartonCount = :cartonCount, itemCount = :itemCount, shelfLevel = :shelfLevel, shelfSide = :shelfSide, shelfPosition = :shelfPosition WHERE id = :id")
+    suspend fun updatePalletWithShelf(id: Long, name: String, cartonCount: Int, itemCount: Int, shelfLevel: Int, shelfSide: String, shelfPosition: Int)
+
+    @Query("UPDATE pallets SET rowId = :targetRowId, shelfLevel = :shelfLevel, shelfSide = :shelfSide, shelfPosition = :shelfPosition WHERE id = :palletId")
+    suspend fun updatePalletRowAndShelf(palletId: Long, targetRowId: Long, shelfLevel: Int, shelfSide: String, shelfPosition: Int)
+
+    @Query("UPDATE pallets SET rowId = :targetRowId WHERE id = :palletId")
+    suspend fun updatePalletRow(palletId: Long, targetRowId: Long)
 
     @Query("DELETE FROM pallets WHERE id = :id")
     suspend fun deletePalletById(id: Long)
@@ -246,7 +288,10 @@ interface WarehouseDao {
             p.name AS palletName,
             c.id AS cartonId,
             c.name AS cartonName,
-            c.itemCount AS itemCount
+            c.itemCount AS itemCount,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM cartons c
         INNER JOIN pallets p ON c.palletId = p.id
         INNER JOIN rows r ON p.rowId = r.id
@@ -268,7 +313,10 @@ interface WarehouseDao {
             p.name AS palletName,
             c.id AS cartonId,
             c.name AS cartonName,
-            c.itemCount AS itemCount
+            c.itemCount AS itemCount,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM cartons c
         INNER JOIN pallets p ON c.palletId = p.id
         INNER JOIN rows r ON p.rowId = r.id
@@ -366,7 +414,10 @@ interface WarehouseDao {
             tp.fileName AS fileName,
             tp.capturedAt AS capturedAt,
             tp.jalaliDateTime AS jalaliDateTime,
-            tp.note AS note
+            tp.note AS note,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM ticket_photos tp
         INNER JOIN pallets p ON tp.palletId = p.id
         INNER JOIN rows r ON p.rowId = r.id
@@ -397,7 +448,10 @@ interface WarehouseDao {
             tp.fileName AS fileName,
             tp.capturedAt AS capturedAt,
             tp.jalaliDateTime AS jalaliDateTime,
-            tp.note AS note
+            tp.note AS note,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM ticket_photos tp
         INNER JOIN pallets p ON tp.palletId = p.id
         INNER JOIN rows r ON p.rowId = r.id
@@ -455,7 +509,9 @@ interface WarehouseDao {
             ), 0) AS totalItems,
             (SELECT COUNT(*) FROM ticket_photos tp INNER JOIN pallets p ON tp.palletId = p.id WHERE p.rowId = r.id AND tp.cartonId IS NULL) AS palletTicketCount,
             (SELECT COUNT(*) FROM ticket_photos tp INNER JOIN pallets p ON tp.palletId = p.id WHERE p.rowId = r.id AND tp.cartonId IS NOT NULL) AS cartonTicketCount,
-            (SELECT COUNT(*) FROM ticket_photos tp INNER JOIN pallets p ON tp.palletId = p.id WHERE p.rowId = r.id) AS totalTicketCount
+            (SELECT COUNT(*) FROM ticket_photos tp INNER JOIN pallets p ON tp.palletId = p.id WHERE p.rowId = r.id) AS totalTicketCount,
+            r.levelCount AS levelCount,
+            r.bayCount AS bayCount
         FROM rows r
         INNER JOIN warehouses w ON r.warehouseId = w.id
         ORDER BY w.name ASC, r.name ASC
@@ -479,7 +535,10 @@ interface WarehouseDao {
             p.id AS palletId,
             p.name AS palletName,
             p.cartonCount AS cartonCount,
-            p.itemCount AS itemCount
+            p.itemCount AS itemCount,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM pallets p
         INNER JOIN rows r ON p.rowId = r.id
         INNER JOIN warehouses w ON r.warehouseId = w.id
@@ -498,7 +557,10 @@ interface WarehouseDao {
             w.id AS warehouseId,
             w.name AS warehouseName,
             r.id AS rowId,
-            r.name AS rowName
+            r.name AS rowName,
+            w.hasRacks AS warehouseHasRacks,
+            r.levelCount AS levelCount,
+            r.bayCount AS bayCount
         FROM rows r
         INNER JOIN warehouses w ON r.warehouseId = w.id
         WHERE r.id = :rowId
@@ -527,7 +589,10 @@ interface WarehouseDao {
             tp.fileName AS fileName,
             tp.capturedAt AS capturedAt,
             tp.jalaliDateTime AS jalaliDateTime,
-            tp.note AS note
+            tp.note AS note,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM ticket_photos tp
         INNER JOIN pallets p ON tp.palletId = p.id
         INNER JOIN rows r ON p.rowId = r.id
@@ -558,7 +623,10 @@ interface WarehouseDao {
             tp.fileName AS fileName,
             tp.capturedAt AS capturedAt,
             tp.jalaliDateTime AS jalaliDateTime,
-            tp.note AS note
+            tp.note AS note,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM ticket_photos tp
         INNER JOIN pallets p ON tp.palletId = p.id
         INNER JOIN rows r ON p.rowId = r.id
@@ -589,7 +657,10 @@ interface WarehouseDao {
             tp.fileName AS fileName,
             tp.capturedAt AS capturedAt,
             tp.jalaliDateTime AS jalaliDateTime,
-            tp.note AS note
+            tp.note AS note,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM ticket_photos tp
         INNER JOIN pallets p ON tp.palletId = p.id
         INNER JOIN rows r ON p.rowId = r.id
@@ -620,7 +691,10 @@ interface WarehouseDao {
             tp.fileName AS fileName,
             tp.capturedAt AS capturedAt,
             tp.jalaliDateTime AS jalaliDateTime,
-            tp.note AS note
+            tp.note AS note,
+            p.shelfLevel AS shelfLevel,
+            p.shelfSide AS shelfSide,
+            p.shelfPosition AS shelfPosition
         FROM ticket_photos tp
         INNER JOIN pallets p ON tp.palletId = p.id
         INNER JOIN rows r ON p.rowId = r.id
